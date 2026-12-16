@@ -151,9 +151,9 @@ input[type=range]{width:100%;accent-color:var(--acc)}
   <section class="view on" id="v-practice">
     <div class="idle" id="p-idle">
       <h1>Practice out loud</h1>
-      <p>Talk for a few minutes about anything. You’ll see your five vocal foundations live: rate, volume, melody, pause and tonality, plus the words that make you sound unsure.</p>
+      <p>Talk for a few minutes about anything. You’ll see your five vocal foundations live: rate, volume, melody, pause and tonality, plus hedges like “I think” and “just”.</p>
       <button class="btn" id="startP">Start practice</button>
-      <p class="small mute" style="margin-top:12px">Your audio never leaves this phone. Transcripts come from your browser’s speech recognition.</p>
+      <p class="small mute" style="margin-top:12px">Your audio never leaves this phone. Live transcripts drop “um” and “uh”, so count those with Sessions → Analyze a recording.</p>
       <div id="p-err"></div>
     </div>
     <div class="stack" id="p-live" hidden>
@@ -174,7 +174,7 @@ input[type=range]{width:100%;accent-color:var(--acc)}
         <p class="tiny mute" id="rangeNote" style="margin:0"></p>
       </div>
       <div class="panel">
-        <div class="tiny mute" style="display:flex;justify-content:space-between"><span>Words that sound unsure</span><span id="trState"></span></div>
+        <div class="tiny mute" style="display:flex;justify-content:space-between"><span>Words that sound unsure (not um/uh)</span><span id="trState"></span></div>
         <div class="strip"><div><div class="num" id="nFill" style="color:var(--accSoft)">0</div><div class="tiny">fillers</div></div><div><div class="num" id="nHedge" style="color:var(--warnSoft)">0</div><div class="tiny">hedges</div></div><div><div class="num" id="nTake">0</div><div class="tiny">take-backs</div></div><div><div class="num" id="nLand">–</div><div class="tiny">landed</div></div></div>
       </div>
       <div class="panel"><div class="tiny mute">Live transcript</div><div class="transcript" id="trP"></div></div>
@@ -210,6 +210,15 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 
   <!-- SESSIONS -->
   <section class="view" id="v-sessions">
+    <div class="panel stack" style="margin-bottom:16px">
+      <h2 style="font-size:22px">Analyze a recording</h2>
+      <p class="small" style="margin:0;color:var(--soft)">The full check, Vinh-style: record in Voice Memos, then add the audio and its transcript here. You’ll get all five foundations plus every “um” and “uh”.</p>
+      <label class="f">1. The recording (Voice Memos → Share → Save to Files)<input type="file" id="recFile" accept="audio/*,.m4a,.mp3,.wav,.mp4,.mov"></label>
+      <label class="f">2. The transcript (Voice Memos → Transcript → Copy)<textarea id="recText" rows="4" placeholder="Paste the Voice Memos transcript"></textarea></label>
+      <label class="f">Skip the first … seconds (a siren or warm-up)<input type="text" id="recSkip" inputmode="numeric" placeholder="0"></label>
+      <button class="btn" id="recBtn">Analyze</button>
+      <div class="small" id="recStatus" style="color:var(--accSoft)" role="status"></div>
+    </div>
     <div id="reportBox"></div>
     <h2 style="font-size:22px;margin:22px 0 6px">Check a transcript</h2>
     <p class="small mute" style="margin:0 0 10px">Paste a transcript from Voice Memos or Plaud to count fillers, hedges and take-backs. Voice Memos keeps “um” and “uh”, so it’s the most complete.</p>

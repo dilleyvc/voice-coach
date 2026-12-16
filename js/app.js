@@ -9,12 +9,13 @@ const toast = msg => { const t = $('toast'); t.textContent = msg; t.classList.ad
 // ---------- storage ----------
 const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch (e) { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { toast('Couldn’t save on this device'); } };
-const S = Object.assign({ custom: [], sens: 1, transcript: true, ignore: false, ask: '', siren: null, bestPause: 0 }, load('vc-settings', {}));
+const S = Object.assign({ custom: [], sens: 1, transcript: true, ignore: false, ask: '', siren: null, bestPauses: 0 }, load('vc-settings', {}));
 const saveS = () => save('vc-settings', S);
 let history = load('vc-history', []);
 
 // ---------- engine + transcript ----------
 const E = new Engine();
+const engine0 = () => E;
 let mode = null, segs = [], interim = '', loopH = null, cueH = null, wake = null, lastReport = null;
 const tr = new Transcriber(
   text => { const a = analyze(text, S.custom); segs.push({ t: E.time(), text, hits: a.hits, words: a.words }); },
@@ -22,13 +23,13 @@ const tr = new Transcriber(
   st => { const m = { unsupported: 'No transcript in this browser', blocked: 'Transcript blocked', error: 'Transcript paused', on: '' }; $('trState').textContent = m[st] ?? ''; }
 );
 
-const counts = (since = -1) => {
+const counts = (since = -1, list = segs) => {
   const c = { filler: 0, hedge: 0, takeback: 0, trail: 0, repeat: 0, words: 0 };
-  for (const s of segs) { if (s.t < since) continue; c.words += s.words; for (const h of s.hits) c[h.cat]++; }
+  for (const s of list) { if (s.t < since) continue; c.words += s.words; for (const h of s.hits) c[h.cat]++; }
   return c;
 };
 const acousticUms = (since = -1) => E.hums.filter(h => h.t0 >= since).length; // long held sounds only (drills)
-const trUmCount = (since = -1) => segs.reduce((a, s) => a + (s.t < since ? 0 : s.hits.filter(h => h.term === 'um' || h.term === 'uh' || h.term === 'er' || h.term === 'erm' || h.term === 'ah').length), 0);
+const trUmCount = (since = -1, list = segs) => list.reduce((a, s) => a + (s.t < since ? 0 : s.hits.filter(h => h.term === 'um' || h.term === 'uh' || h.term === 'er' || h.term === 'erm' || h.term === 'ah').length), 0);
 
 async function lockScreen() { try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) { wake = null; } }
 function unlockScreen() { try { wake && wake.release(); } catch (e) { /* ignore */ } wake = null; }
@@ -196,7 +197,8 @@ function render() {
     const ps = E.pauses, ums = trUmCount();
     $('vPause').textContent = ps.length + ' pauses';
     $('dots').innerHTML = ps.slice(-12).map(() => '<i></i>').join('');
-    setStatus('sPause', ums ? `${ums} “um/uh”` : (ps.length ? 'No ums heard' : ''), ums ? 'bad' : 'good');
+    const ppm = ps.length / Math.max(0.5, now / 60);
+    setStatus('sPause', ps.length ? `${ppm.toFixed(0)} a minute` : '', ppm >= 4 ? 'good' : 'warn');
     // words
     const c = counts();
     $('nFill').textContent = c.filler + c.repeat;
@@ -212,15 +214,15 @@ function render() {
   if (mode === 'meeting') {
     const c = counts();
     $('mFill').textContent = c.filler + c.repeat;
-    const sp = E.speechBetween(0, now);
-    $('mWpm').textContent = c.words > 20 && sp > 20 ? Math.round(c.words / (sp / 60)) : '–';
+    const span = E.talkSpan();
+    $('mWpm').textContent = c.words > 20 && span > 20 ? Math.round(c.words / (span / 60)) : '–';
     const ends = E.phrases.filter(p => p.end);
     $('mLand').textContent = ends.length >= 3 ? Math.round(ends.filter(p => p.end === 'fall').length / ends.length * 100) + '%' : '–';
   }
 }
 
 // ---------- pitch range ----------
-function fullRange() {
+function fullRange(E = engine0()) {
   if (S.siren) return { lo: S.siren.lo, hi: S.siren.hi, src: 'siren' };
   if (E.voiced.length > 600) return { lo: pct(E.voiced, 0.02), hi: pct(E.voiced, 0.98), src: 'session' };
   const h = E.home ?? 48; return { lo: h - 8, hi: h + 8, src: 'guess' };
@@ -288,13 +290,13 @@ function feltCheck() {
 }
 
 // ---------- report ----------
-function buildReport(m) {
+function buildReport(m, E = engine0(), segList = segs, label = '') {
   const dur = E.time(), speech = E.speechBetween(0, dur + 1), thr = 0.09 * S.sens;
-  const c = counts();
-  const ums = trUmCount();
+  const c = counts(-1, segList);
+  const ums = trUmCount(-1, segList);
   const fillers = c.filler + c.repeat;
   const terms = {};
-  for (const s of segs) for (const h of s.hits) { const k = h.cat + '|' + h.term; terms[k] = (terms[k] || 0) + 1; }
+  for (const s of segList) for (const h of s.hits) { const k = h.cat + '|' + h.term; terms[k] = (terms[k] || 0) + 1; }
   const top = Object.entries(terms).map(([k, n]) => { const [cat, term] = k.split('|'); return { cat, term, n }; }).sort((a, b) => b.n - a.n).slice(0, 8);
   // melody in 10 s windows
   const flat = [];
@@ -317,10 +319,10 @@ function buildReport(m) {
   let contrasts = 0;
   for (let i = 1; i < W.length; i++) { const a = W[i - 1].rate, b = W[i].rate; if (a != null && b != null && Math.abs(a - b) / ((a + b) / 2) > 0.25) contrasts++; }
   const ends = E.phrases.filter(p => p.end), fades = E.phrases.filter(p => p.drop != null);
-  const R = fullRange();
+  const R = fullRange(E);
   const r = {
-    date: new Date().toISOString(), mode: m, dur, speech, ask: m === 'meeting' ? S.ask : '',
-    words: c.words, wpm: c.words > 20 && speech > 20 ? c.words / (speech / 60) : null,
+    date: new Date().toISOString(), mode: m, label, dur, speech, ask: m === 'meeting' ? S.ask : '',
+    words: c.words, wpm: c.words > 20 && E.talkSpan() > 20 ? c.words / (E.talkSpan() / 60) : null,
     fillers, fpm: fillers / Math.max(0.5, dur / 60), hedges: c.hedge, takebacks: c.takeback, trails: c.trail, repeats: c.repeat, ums, top,
     melSD: all.sd, flatPct: melN ? flatN / melN : 0, flat: mergeTimes(flat.map(f => f.t), 10), rangeUsed: (all.hi - all.lo) / Math.max(1, R.hi - R.lo), lo: all.lo, hi: all.hi,
     rate: valid.length ? mean(valid) : null, rateCV: valid.length >= 3 ? sd(valid) / mean(valid) : null, stuckPct: valid.length ? marked.size / valid.length : 0, stuck: mergeTimes(stuck, 5), contrasts,
@@ -328,7 +330,7 @@ function buildReport(m) {
     silent: E.pauses.length, filled: ums,
     landed: ends.length >= 3 ? ends.filter(p => p.end === 'fall').length / ends.length : null, rising: ends.filter(p => p.end === 'rise').length,
     noise: E.noiseMargin(),
-    segs: segs.map(s => ({ t: s.t, text: s.text, hits: s.hits }))
+    segs: segList.map(s => ({ t: s.t, text: s.text, hits: s.hits }))
   };
   r.tips = tips(r);
   return r;
@@ -369,7 +371,7 @@ function renderReport(r, el = $('reportBox')) {
   const prev = history.slice(0, 8).map(hh => hh.r).reverse();
   const trendMax = Math.max(1, ...prev.map(p => p.fpm));
   el.innerHTML = `<div class="report light-bg">
-  <div class="rhead"><div class="small" style="color:#b9d0cb">${esc(when)} · ${r.mode === 'meeting' ? 'Meeting' : 'Practice'} · ${mmss(r.dur)}</div><h2>${esc(headline(r))}</h2>${r.ask ? `<div class="small" style="color:#b9d0cb">Your ask: ${esc(r.ask)}</div>` : ''}</div>
+  <div class="rhead"><div class="small" style="color:#b9d0cb">${esc(when)} · ${r.mode === 'meeting' ? 'Meeting' : r.mode === 'recording' ? 'Recording' + (r.label ? ' · ' + esc(r.label) : '') : 'Practice'} · ${mmss(r.dur)}</div><h2>${esc(headline(r))}</h2>${r.ask ? `<div class="small" style="color:#b9d0cb">Your ask: ${esc(r.ask)}</div>` : ''}</div>
   <div class="rsec"><h3>Your five foundations</h3><div class="figs">
    ${fig(r.rateCV == null ? '–' : Math.round(r.rateCV * 100), '%', 'Rate variety', r.stuckPct > 0.25 ? `Same speed ${pctS(r.stuckPct)} of the time` : `${r.contrasts} clear speed changes`, r.stuckPct > 0.25)}
    ${fig(r.volSD ? r.volSD.toFixed(1) : '–', 'dB', 'Volume variety', r.fadePct != null ? `Endings faded ${pctS(r.fadePct)}` : 'Endings not measured', r.fadePct > 0.4)}
@@ -378,7 +380,8 @@ function renderReport(r, el = $('reportBox')) {
   </div>
   ${r.noise != null && r.noise < 20 ? '<div class="small" style="margin-top:12px;color:#c63a17">The room was noisy, so pitch and pause numbers likely read low.</div>' : ''}
   <div class="small" style="margin-top:12px;color:#555b60">Rate stuck: ${times(r.stuck, 'stuck')}. Flat: ${times(r.flat, 'flat')}.</div></div>
-  <div class="rsec"><h3>Words that sound unsure</h3><div class="figs" style="margin-bottom:14px">
+  ${r.noTranscript ? '<div class="rsec"><h3>Words that sound unsure</h3><p style="margin:0;color:#555b60">No transcript was added, so fillers weren’t counted. Paste the Voice Memos transcript next time for the full picture.</p></div>' : ''}
+  <div class="rsec" ${r.noTranscript ? 'hidden' : ''}><h3>Words that sound unsure</h3><div class="figs" style="margin-bottom:14px">
    ${fig(r.fpm.toFixed(1), '/min', 'Fillers', `${r.fillers} total · goal under 4/min`, r.fpm > 4)}
    ${fig(r.landed == null ? '–' : Math.round(r.landed * 100), '%', 'Statements landed', `${r.rising} ended rising`, r.landed != null && r.landed < 0.5)}
    ${fig(r.hedges, '', 'Hedges', '“I think”, “just”, “maybe”…', r.hedges / Math.max(0.5, r.dur / 60) > 1.5)}
@@ -415,9 +418,42 @@ async function copyForClaude(r) {
 function renderHistory() {
   const L = $('histList');
   if (!history.length) { L.innerHTML = '<p class="mute small">No sessions yet. Finish a practice or meeting to see it here.</p>'; if (!lastReport) $('reportBox').innerHTML = ''; return; }
-  L.innerHTML = history.map((h, i) => { const r = h.r, d = new Date(r.date); return `<button data-i="${i}"><span><b>${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · ${r.mode === 'meeting' ? 'Meeting' : 'Practice'}</b><br><span class="small mute">${mmss(r.dur)} · ${r.fpm.toFixed(1)} fillers/min · melody ${isNaN(r.melSD) ? '–' : r.melSD.toFixed(1)} st</span></span><span class="mute">›</span></button>`; }).join('');
+  L.innerHTML = history.map((h, i) => { const r = h.r, d = new Date(r.date); return `<button data-i="${i}"><span><b>${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · ${r.mode === 'meeting' ? 'Meeting' : r.mode === 'recording' ? 'Recording' : 'Practice'}</b><br><span class="small mute">${mmss(r.dur)} · ${r.fpm.toFixed(1)} fillers/min · melody ${isNaN(r.melSD) ? '–' : r.melSD.toFixed(1)} st</span></span><span class="mute">›</span></button>`; }).join('');
   L.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { renderReport(history[+b.dataset.i].r); window.scrollTo(0, 0); }));
   if (!$('reportBox').innerHTML && history[0]) renderReport(history[0].r);
+}
+
+// ---------- analyze a recording ----------
+async function analyzeRecording() {
+  const file = $('recFile').files[0], out = $('recStatus');
+  if (!file) { out.textContent = 'Choose a recording first.'; return; }
+  const skip = Math.max(0, +$('recSkip').value || 0);
+  try {
+    out.textContent = 'Reading the audio…';
+    const ab = await file.arrayBuffer();
+    const C = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const ctx = new C(1, 44100, 44100);
+    const buf = await new Promise((res, rej) => { const p = ctx.decodeAudioData(ab, res, rej); if (p && p.catch) p.catch(rej); });
+    const sr = buf.sampleRate, start = Math.floor(skip * sr), n = buf.length - start;
+    if (n < sr * 10) throw new Error('That recording is too short after skipping. It needs at least 10 seconds of talking.');
+    const x = new Float32Array(n), ch = buf.numberOfChannels;
+    for (let c = 0; c < ch; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) x[i] += d[start + i] / ch; }
+    const R = new Engine(); R.opts.sens = S.sens; R.configure(sr);
+    for (let i = 0; i < n; i += 4096) {
+      R.push(x.subarray(i, i + 4096));
+      if (i % (4096 * 40) === 0) { out.textContent = `Analyzing your voice… ${Math.round(i / n * 100)}%`; await new Promise(r => setTimeout(r, 0)); }
+    }
+    R.closePhrase();
+    const text = $('recText').value.trim();
+    const list = text ? [{ t: 0, text, ...analyze(text, S.custom) }] : [];
+    const r = buildReport('recording', R, list, file.name.replace(/\.[^.]+$/, ''));
+    if (!text) r.noTranscript = true;
+    history.unshift({ id: Date.now(), r }); history = history.slice(0, 60); save('vc-history', history);
+    lastReport = r; renderReport(r); renderHistory(); window.scrollTo(0, 0);
+    out.textContent = ''; $('recFile').value = ''; $('recText').value = '';
+  } catch (err) {
+    out.textContent = (err && err.message && !/decod|EncodingError|null/i.test(err.message)) ? err.message : 'Couldn’t read that file. Voice Memos (.m4a) files work best.';
+  }
 }
 
 // ---------- paste a transcript ----------
@@ -449,14 +485,14 @@ const DRILLS = [
   { id: 'fastslow', tag: 'RATE', title: 'Fast–slow contrast', sub: 'Race one line, slow the next' },
   { id: 'punch', tag: 'VOLUME', title: 'Punch the word', sub: 'One word louder, no trail-off' },
   { id: 'three', tag: 'TONALITY', title: 'Say it three ways', sub: 'Excited, serious, curious' },
-  { id: 'pause', tag: 'PAUSE', title: 'Pause, don’t um', sub: '60 s; an “um” resets the clock' },
+  { id: 'pause', tag: 'PAUSE', title: 'Pause on purpose', sub: '60 s, land six 1-second pauses' },
   { id: 'q321', tag: 'CLARITY', c: 1, title: '3-2-1 answer', sub: 'One of your 20 questions' },
   { id: 'ask', tag: 'CLARITY', c: 1, title: 'Rehearse the ask', sub: 'No hedges, a number and a date' }
 ];
 let drillState = {}, take = null, drillTimer = null;
 function renderDrillList() {
   $('d-list').innerHTML = `<h1 style="font-size:30px;margin:6px 0 4px">Drills</h1><p class="mute" style="margin:0 0 6px">One drill for each of Vinh’s five foundations, plus clarity. A few minutes a day.</p>` +
-    DRILLS.map(d => `<button class="drill" data-d="${d.id}"><span class="tag ${d.c ? 'c' : ''}">${d.tag}</span><span><b>${d.title}</b><br><span class="small mute">${d.id === 'siren' && S.siren ? `Your range: ${noteName(S.siren.lo)}–${noteName(S.siren.hi)} (${S.siren.hi - S.siren.lo} st)` : d.id === 'pause' && S.bestPause ? `Best: ${mmss(S.bestPause)}` : d.sub}</span></span><span class="mute">›</span></button>`).join('');
+    DRILLS.map(d => `<button class="drill" data-d="${d.id}"><span class="tag ${d.c ? 'c' : ''}">${d.tag}</span><span><b>${d.title}</b><br><span class="small mute">${d.id === 'siren' && S.siren ? `Your range: ${noteName(S.siren.lo)}–${noteName(S.siren.hi)} (${S.siren.hi - S.siren.lo} st)` : d.id === 'pause' && S.bestPauses ? `Best: ${S.bestPauses} pauses` : d.sub}</span></span><span class="mute">›</span></button>`).join('');
   $('d-list').querySelectorAll('[data-d]').forEach(b => b.addEventListener('click', () => openDrill(b.dataset.d)));
 }
 function openDrill(id) { drillState = { id }; $('d-list').hidden = true; $('d-panel').hidden = false; drawDrill(); window.scrollTo(0, 0); }
@@ -503,10 +539,10 @@ function drawDrill() {
       ${ways.map(([k, n]) => `<div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;margin:8px 0"><span><b>${n}</b> <span class="small" style="color:#4b5d5a">${D.takes[k] ? `${D.takes[k].sd.toFixed(1)} st variation · centre ${noteName(D.takes[k].med)}` : ''}</span></span><button class="btn small" data-${k}>${take && take.label === k ? 'Stop' : D.takes[k] ? 'Redo' : 'Record'}</button></div>`).join('')}
       ${Object.keys(D.takes).length === 3 ? (() => { const t = Object.values(D.takes), meds = t.map(x => x.med); const spread = Math.max(...meds) - Math.min(...meds); return res([[spread.toFixed(1) + ' st', 'apart (centres)', spread >= 3 ? '#0f6e6e' : '#c63a17'], [Math.max(...t.map(x => x.sd)).toFixed(1) + ' st', 'widest take']]) + `<p class="small">${spread >= 3 ? 'Real contrast between the three.' : 'They sound alike to a listener. Exaggerate each feeling more.'}</p><button class="btn ghost" data-next>Next line</button>`; })() : ''}`;
   } else if (D.id === 'pause') {
-    body = `<p>Talk for 60 seconds about your day or your team. Whenever you need to think, stay silent instead of saying “um”. An “um” resets the clock.</p>
-      ${D.on ? `<div class="big-timer">${mmss(D.clock || 0)}</div><p style="text-align:center">${D.resets ? `Resets: ${D.resets}` : 'No ums yet'} · silent pauses: ${D.silent || 0}</p>` : ''}
+    body = `<p>Talk for 60 seconds about your day or your team. Six times, stop for a full second: before an important point, or after one, to let it land. Silence is the tool. Don’t fill it.</p>
+      ${D.on ? `<div class="big-timer">${mmss(Math.max(0, 60 - (D.clock || 0)))}</div><p style="text-align:center;font-size:18px"><b>${D.count || 0}</b> of 6 deliberate pauses</p>` : ''}
       <button class="btn" data-go>${D.on ? 'Stop' : 'Start 60 seconds'}</button>
-      ${D.done ? `<p style="margin-top:10px">${D.done}</p>` : ''}${S.bestPause ? `<p class="small">Best: ${mmss(S.bestPause)}</p>` : ''}`;
+      ${D.done ? `<p style="margin-top:10px">${D.done}</p>` : ''}${S.bestPauses ? `<p class="small">Best: ${S.bestPauses} pauses in a minute</p>` : ''}`;
   } else if (D.id === 'q321') {
     D.q = D.q ?? Math.floor(Math.random() * QUESTIONS.length);
     body = `<p>Answer in 90 seconds using Vinh’s 3-2-1 structure: three steps, two types, or one key thing. Say the number first: “There are three things…”</p>
@@ -551,18 +587,21 @@ function bindDrill(P) {
   if (D.id === 'punch') { on('[data-punch]', toggle('punch', st => { D.r = st; })); on('[data-next]', () => { D.i++; D.r = null; drawDrill(); }); }
   if (D.id === 'three') { ['ex', 'se', 'cu'].forEach(k => on(`[data-${k}]`, toggle(k, st => { if (st.voicedS >= 0.8) D.takes[k] = st; else toast('Couldn’t hear that one. Try again.'); }))); on('[data-next]', () => { D.line++; D.takes = {}; drawDrill(); }); }
   if (D.id === 'pause') on('[data-go]', async () => {
-    if (D.on) { clearInterval(drillTimer); endTake(); D.on = false; D.done = `You made it ${mmss(D.clock)} without an “um”.`; drawDrill(); return; }
+    const finish = () => {
+      clearInterval(drillTimer); endTake(); D.on = false;
+      if (D.count > (S.bestPauses || 0)) { S.bestPauses = D.count; saveS(); }
+      D.done = D.count >= 6 ? `<b>${D.count} deliberate pauses.</b> That’s the habit: silence where most people say “um”.` : `${D.count} pauses of a second or more. Aim for 6. Stop completely before your key point.`;
+      drawDrill();
+    };
+    if (D.on) { finish(); return; }
     if (!(await beginTake('pause'))) return;
-    D.on = true; D.done = null; D.resets = 0; D.clock = 0; let start = E.time(), seen = acousticUms(), segSeen = segs.length;
+    const start = E.time();
+    D.on = true; D.done = null; D.count = 0; D.clock = 0;
     clearInterval(drillTimer);
     drillTimer = setInterval(() => {
-      const now = E.time(), u = acousticUms();
-      const wordUms = segs.slice(segSeen).some(s => s.hits.some(h => ['um', 'uh', 'er', 'erm', 'ah'].includes(h.term))); segSeen = segs.length;
-      if (u > seen || wordUms) { seen = u; start = now; D.resets++; toast('Um. Clock reset.'); }
-      D.clock = now - start; D.silent = E.pauses.filter(p => p.t >= take?.t0 && !p.filled).length;
-      if (D.clock > S.bestPause) { S.bestPause = Math.floor(D.clock); saveS(); }
-      if (D.clock >= 60) { clearInterval(drillTimer); endTake(); D.on = false; D.done = '<b>60 seconds with no “um”.</b> That’s the habit.'; }
-      drawDrill();
+      D.clock = E.time() - start;
+      D.count = E.pauses.filter(p => p.t >= start && p.dur >= 1).length;
+      if (D.clock >= 60) finish(); else drawDrill();
     }, 500);
   });
   if (D.id === 'q321') {
@@ -631,6 +670,7 @@ $('segF').onclick = () => { $('segF').setAttribute('aria-pressed', 'true'); $('s
 $('segR').onclick = () => { $('segR').setAttribute('aria-pressed', 'true'); $('segF').setAttribute('aria-pressed', 'false'); $('found').hidden = true; $('rangeView').hidden = false; drawRange(); };
 $('feltBtn').onclick = feltCheck;
 $('pasteBtn').onclick = analyzePasted;
+$('recBtn').onclick = analyzeRecording;
 $('askIn').value = S.ask;
 function fillSettings() {
   $('customIn').value = S.custom.join(', '); $('sensIn').value = S.sens; $('trIn').checked = S.transcript; $('ignIn').checked = S.ignore;

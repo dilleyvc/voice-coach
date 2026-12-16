@@ -329,6 +329,13 @@ export class Engine {
 
   endings(n = 4) { return this.phrases.filter(p => p.end).slice(-n).map(p => p.end); }
 
+  // Time from your first sound to your last: the basis for words a minute.
+  talkSpan() {
+    let a = null, b = null;
+    for (const f of this.frames) if (f.sp) { if (a == null) a = f.t; b = f.t; }
+    return a == null ? 0 : b - a;
+  }
+
   // Gap between speech loudness and the room's background, in dB. Under ~20 dB, pitch reads low.
   noiseMargin() { const H = this.dbHist; return H.length > 300 ? pct(H, 0.95) - pct(H, 0.05) : null; }
 
