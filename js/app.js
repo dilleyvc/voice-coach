@@ -290,10 +290,11 @@ function feltCheck() {
 }
 
 // ---------- full-screen pitch view ----------
-const PV = { on: false, win: 10, zoom: 'full', raf: 0, ownEngine: false };
+const PV = { on: false, win: 10, zoom: 'speak', raf: 0, ownEngine: false };
 const WINS = [5, 10, 20];
+const pvHome = () => (E.wide ? (S.home ?? null) : (E.home ?? S.home ?? null));
 function pvRange() {
-  const home = E.home ?? (S.siren ? (S.siren.lo + S.siren.hi) / 2 - 6 : 47);
+  const home = pvHome() ?? 47;
   if (PV.zoom === 'speak') return { lo: Math.round(home) - 9, hi: Math.round(home) + 12 };
   let lo = home - 12, hi = home + 19;
   if (S.siren) { lo = Math.min(lo, S.siren.lo); hi = Math.max(hi, S.siren.hi); }
@@ -307,7 +308,7 @@ function pvDraw() {
   const L = 46, right = w - 8, nowX = L + (right - L) * 0.86;
   const Y = m => 6 + (R.hi + 0.5 - m) / (R.hi - R.lo + 1) * (h - 12);
   const step = (h - 12) / (R.hi - R.lo + 1);
-  const home = E.home != null ? Math.round(E.home) : null;
+  const home = pvHome() != null ? Math.round(pvHome()) : null;
   // piano lanes
   for (let m = R.lo; m <= R.hi; m++) {
     const pc = ((m % 12) + 12) % 12, black = [1, 3, 6, 8, 10].includes(pc);
@@ -357,7 +358,7 @@ function pvDraw() {
     x.fillStyle = '#ff6a45'; x.beginPath(); x.arc(nowX, Y(live), 8, 0, Math.PI * 2); x.fill();
     x.strokeStyle = 'rgba(255,106,69,.45)'; x.lineWidth = 3; x.beginPath(); x.arc(nowX, Y(live), 15, 0, Math.PI * 2); x.stroke(); x.lineWidth = 1;
     $('pvNote').textContent = noteName(live);
-    const hz = 440 * 2 ** ((live - 69) / 12), off = home != null ? Math.round(live - (E.home)) : null;
+    const hz = 440 * 2 ** ((live - 69) / 12), off = home != null ? Math.round(live - pvHome()) : null;
     $('pvHz').textContent = `${Math.round(hz)} Hz` + (off != null ? ` · ${off > 0 ? '+' : ''}${off} from home` : '');
   } else { $('pvNote').textContent = '–'; }
   if (!(PV.n = (PV.n || 0) + 1) || PV.n % 15 === 0) {
@@ -375,11 +376,12 @@ async function openPV() {
     catch (err) { $('pvErr').innerHTML = `<div class="err">${esc(micError(err))}</div>`; return; }
   }
 
+  E.setMode(PV.zoom === 'full' ? 'free' : 'speech'); pvLabels();
   PV.on = true; cancelAnimationFrame(PV.raf); pvDraw();
 }
 function closePV() {
   PV.on = false; cancelAnimationFrame(PV.raf);
-  E.setFmax(600);
+  E.setMode('speech');
   if (PV.ownEngine && mode === 'pitch') stopEngine();
   $('pv').hidden = true; document.body.style.overflow = '';
 }
@@ -387,7 +389,8 @@ $('openPV').onclick = openPV;
 $('openPV2').onclick = openPV;
 $('pvClose').onclick = closePV;
 $('pvWin').onclick = () => { PV.win = WINS[(WINS.indexOf(PV.win) + 1) % WINS.length]; $('pvWin').textContent = PV.win + ' s'; };
-$('pvZoom').onclick = () => { PV.zoom = PV.zoom === 'full' ? 'speak' : 'full'; $('pvZoom').textContent = PV.zoom === 'full' ? 'Full range' : 'Speaking range'; };
+function pvLabels() { $('pvZoom').textContent = PV.zoom === 'full' ? 'Mode: Singing & siren' : 'Mode: Speaking'; }
+$('pvZoom').onclick = () => { PV.zoom = PV.zoom === 'full' ? 'speak' : 'full'; if (E.running) E.setMode(PV.zoom === 'full' ? 'free' : 'speech'); pvLabels(); };
 
 // ---------- report ----------
 function buildReport(m, E = engine0(), segList = segs, label = '') {
@@ -433,6 +436,7 @@ function buildReport(m, E = engine0(), segList = segs, label = '') {
     segs: segList.map(s => ({ t: s.t, text: s.text, hits: s.hits }))
   };
   r.tips = tips(r);
+  if (!isNaN(all.med) && all.voicedS > 20) { S.home = all.med; saveS(); }
   return r;
 }
 function mergeTimes(ts, step) {
@@ -667,12 +671,12 @@ function bindDrill(P) {
   };
   if (D.id === 'siren') on('[data-go]', async () => {
     if (!(await beginTake('siren'))) return;
-    E.setFmax(1100);
+    E.setMode('free');
     D.counting = true; D.left = 8; D.result = null; drawDrill();
     clearInterval(drillTimer);
     drillTimer = setInterval(() => {
       D.left--; if (D.left > 0) { drawDrill(); return; }
-      clearInterval(drillTimer); const st = endTake(); D.counting = false; E.setFmax(600);
+      clearInterval(drillTimer); const st = endTake(); D.counting = false; E.setMode('speech');
       if (st.voicedS < 1.5 || isNaN(st.lo1)) { toast('Couldn’t hear enough. Try again louder.'); drawDrill(); return; }
       const lo = Math.round(st.lo1), hi = Math.round(st.hi1);
       S.siren = { lo, hi, date: new Date().toISOString() }; saveS(); E.opts.ceiling = hi;
