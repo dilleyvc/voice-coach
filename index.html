@@ -211,6 +211,11 @@ input[type=range]{width:100%;accent-color:var(--acc)}
   <!-- SESSIONS -->
   <section class="view" id="v-sessions">
     <div id="reportBox"></div>
+    <h2 style="font-size:22px;margin:22px 0 6px">Check a transcript</h2>
+    <p class="small mute" style="margin:0 0 10px">Paste a transcript from Voice Memos or Plaud to count fillers, hedges and take-backs. Voice Memos keeps “um” and “uh”, so it’s the most complete.</p>
+    <textarea id="pasteIn" rows="5" placeholder="Paste a transcript here"></textarea>
+    <button class="btn" id="pasteBtn" style="margin-top:10px">Analyze transcript</button>
+    <div id="pasteOut"></div>
     <h2 style="font-size:22px;margin:22px 0 10px">Past sessions</h2>
     <div class="hist" id="histList"></div>
   </section>

@@ -11,7 +11,7 @@ export const spread = a => a.length < 10 ? 0 : (pct(a, 0.84) - pct(a, 0.16)) / 2
 export const pct = (a, p) => { if (!a.length) return NaN; const s = Float64Array.from(a).sort(); return s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))]; };
 
 export class Engine {
-  constructor() { this.opts = { ignoreOthers: false, sens: 1, ceiling: null }; this.fmax = 600; this.fmin = 55; this.yinThr = 0.2; this.yinMax = 0.35; this.minAgree = 3; this.wide = false; this.octGuard = 8; this.running = false; this.reset(); }
+  constructor() { this.opts = { ignoreOthers: false, sens: 1, ceiling: null }; this.fmax = 600; this.fmin = 55; this.yinThr = 0.2; this.yinMax = 0.35; this.minAgree = 3; this.wide = false; this.octGuard = 10; this.humMin = 33; this.running = false; this.reset(); }
 
   reset() {
     this.frames = []; this.syl = []; this.hums = []; this.run = []; this.runGap = 0; this.phrases = []; this.pauses = []; this.rateWins = [];
@@ -229,7 +229,7 @@ export class Engine {
 
   flushHum() {
     const R = this.run, n = R.length;
-    if (n < 20 || this.wide) return;
+    if (n < this.humMin || this.wide) return;
     const core = R.slice(Math.floor(n / 5), n - Math.floor(n / 5)).map(r => r.db);
     if (Math.max(...core) - Math.min(...core) > 6) return;
     const h = { t0: R[0].t, t1: R[n - 1].t + this.hopS };

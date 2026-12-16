@@ -27,7 +27,8 @@ const counts = (since = -1) => {
   for (const s of segs) { if (s.t < since) continue; c.words += s.words; for (const h of s.hits) c[h.cat]++; }
   return c;
 };
-const acousticUms = (since = -1) => E.hums.filter(h => h.t0 >= since).length;
+const acousticUms = (since = -1) => E.hums.filter(h => h.t0 >= since).length; // long held sounds only (drills)
+const trUmCount = (since = -1) => segs.reduce((a, s) => a + (s.t < since ? 0 : s.hits.filter(h => h.term === 'um' || h.term === 'uh' || h.term === 'er' || h.term === 'erm' || h.term === 'ah').length), 0);
 
 async function lockScreen() { try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) { wake = null; } }
 function unlockScreen() { try { wake && wake.release(); } catch (e) { /* ignore */ } wake = null; }
@@ -99,7 +100,7 @@ function candidates() {
   if (ends.length >= 4 && ends.filter(e => e === 'rise').length >= 3) out.push({ k: 'ending', label: 'MELODY · ENDINGS', title: 'Your sentences are ending up, like questions.', body: 'Land them: let your pitch fall at the end.', color: 'warn' });
   const fd = E.fading(5);
   if (fd.n >= 4 && fd.frac >= 0.6) out.push({ k: 'volume', label: 'VOLUME', title: 'Your endings are fading.', body: 'Finish each sentence at full volume.', color: 'warn' });
-  const c20 = counts(now - 20), fills = c20.filler + c20.repeat + acousticUms(now - 20);
+  const c20 = counts(now - 20), fills = c20.filler + c20.repeat;
   if (fills >= Math.max(2, Math.round(3 / S.sens))) out.push({ k: 'filler', label: 'PAUSE', title: `${fills} fillers in 20 seconds.`, body: 'Pause instead. Silence sounds confident.', color: 'acc' });
   const c30 = counts(now - 30);
   if (c30.hedge + c30.takeback >= 2) out.push({ k: 'hedge', label: 'CLARITY', title: 'You’re softening what you say.', body: 'Drop “I think” and “just”. Say it plainly.', color: 'warn' });
@@ -192,13 +193,13 @@ function render() {
     if (mel.voicedS >= 1.5) { $('vMel').textContent = mel.sd.toFixed(1) + ' st'; const [w, tone] = melVerdict(mel.sd); setStatus('sMel', w, tone); $('rowMel').classList.toggle('flag', mel.sd < 2 * S.sens); }
     else { $('vMel').textContent = '–'; setStatus('sMel', 'Listening', 'mute'); }
     // pause
-    const ps = E.pauses, silent = ps.filter(p => !p.filled).length, filled = ps.filter(p => p.filled).length;
-    $('vPause').textContent = silent + ' silent';
-    $('dots').innerHTML = ps.slice(-12).map(p => `<i class="${p.filled ? 'f' : ''}"></i>`).join('');
-    setStatus('sPause', filled ? `${filled} filled with “um”` : (silent ? 'Clean pauses' : ''), filled ? 'bad' : 'good');
+    const ps = E.pauses, ums = trUmCount();
+    $('vPause').textContent = ps.length + ' pauses';
+    $('dots').innerHTML = ps.slice(-12).map(() => '<i></i>').join('');
+    setStatus('sPause', ums ? `${ums} “um/uh”` : (ps.length ? 'No ums heard' : ''), ums ? 'bad' : 'good');
     // words
     const c = counts();
-    $('nFill').textContent = c.filler + c.repeat + Math.max(0, acousticUms() - segs.reduce((a, s) => a + s.hits.filter(h => h.term === 'um' || h.term === 'uh').length, 0));
+    $('nFill').textContent = c.filler + c.repeat;
     $('nHedge').textContent = c.hedge; $('nTake').textContent = c.takeback + c.trail;
     const ends = E.phrases.filter(p => p.end);
     $('nLand').textContent = ends.length >= 3 ? Math.round(ends.filter(p => p.end === 'fall').length / ends.length * 100) + '%' : '–';
@@ -210,7 +211,7 @@ function render() {
   }
   if (mode === 'meeting') {
     const c = counts();
-    $('mFill').textContent = c.filler + c.repeat + acousticUms();
+    $('mFill').textContent = c.filler + c.repeat;
     const sp = E.speechBetween(0, now);
     $('mWpm').textContent = c.words > 20 && sp > 20 ? Math.round(c.words / (sp / 60)) : '–';
     const ends = E.phrases.filter(p => p.end);
@@ -290,13 +291,10 @@ function feltCheck() {
 function buildReport(m) {
   const dur = E.time(), speech = E.speechBetween(0, dur + 1), thr = 0.09 * S.sens;
   const c = counts();
-  const trUms = segs.reduce((a, s) => a + s.hits.filter(h => h.term === 'um' || h.term === 'uh').length, 0);
-  const ums = Math.max(acousticUms(), trUms);
-  const fillers = c.filler - trUms + c.repeat + ums;
+  const ums = trUmCount();
+  const fillers = c.filler + c.repeat;
   const terms = {};
   for (const s of segs) for (const h of s.hits) { const k = h.cat + '|' + h.term; terms[k] = (terms[k] || 0) + 1; }
-  if (ums > trUms) terms['filler|um / uh'] = (terms['filler|um'] || 0) + (terms['filler|uh'] || 0) + (ums - trUms);
-  if (terms['filler|um / uh']) { delete terms['filler|um']; delete terms['filler|uh']; }
   const top = Object.entries(terms).map(([k, n]) => { const [cat, term] = k.split('|'); return { cat, term, n }; }).sort((a, b) => b.n - a.n).slice(0, 8);
   // melody in 10 s windows
   const flat = [];
@@ -327,7 +325,7 @@ function buildReport(m) {
     melSD: all.sd, flatPct: melN ? flatN / melN : 0, flat: mergeTimes(flat.map(f => f.t), 10), rangeUsed: (all.hi - all.lo) / Math.max(1, R.hi - R.lo), lo: all.lo, hi: all.hi,
     rate: valid.length ? mean(valid) : null, rateCV: valid.length >= 3 ? sd(valid) / mean(valid) : null, stuckPct: valid.length ? marked.size / valid.length : 0, stuck: mergeTimes(stuck, 5), contrasts,
     volSD: all.dbSD, fadePct: fades.length ? fades.filter(p => p.fade).length / fades.length : null,
-    silent: E.pauses.filter(p => !p.filled).length, filled: E.pauses.filter(p => p.filled).length,
+    silent: E.pauses.length, filled: ums,
     landed: ends.length >= 3 ? ends.filter(p => p.end === 'fall').length / ends.length : null, rising: ends.filter(p => p.end === 'rise').length,
     noise: E.noiseMargin(),
     segs: segs.map(s => ({ t: s.t, text: s.text, hits: s.hits }))
@@ -376,7 +374,7 @@ function renderReport(r, el = $('reportBox')) {
    ${fig(r.rateCV == null ? '–' : Math.round(r.rateCV * 100), '%', 'Rate variety', r.stuckPct > 0.25 ? `Same speed ${pctS(r.stuckPct)} of the time` : `${r.contrasts} clear speed changes`, r.stuckPct > 0.25)}
    ${fig(r.volSD ? r.volSD.toFixed(1) : '–', 'dB', 'Volume variety', r.fadePct != null ? `Endings faded ${pctS(r.fadePct)}` : 'Endings not measured', r.fadePct > 0.4)}
    ${fig(isNaN(r.melSD) ? '–' : r.melSD.toFixed(1), 'st', 'Melody', `${mv} · flat ${pctS(r.flatPct)} of the time`, r.melSD < 2.5)}
-   ${fig(r.silent, '', 'Silent pauses', `${r.filled} filled with “um”`, r.filled > r.silent)}
+   ${fig(r.silent, '', 'Pauses', `${r.filled} “um/uh” in the transcript`, r.filled > r.silent / 2)}
   </div>
   ${r.noise != null && r.noise < 20 ? '<div class="small" style="margin-top:12px;color:#c63a17">The room was noisy, so pitch and pause numbers likely read low.</div>' : ''}
   <div class="small" style="margin-top:12px;color:#555b60">Rate stuck: ${times(r.stuck, 'stuck')}. Flat: ${times(r.flat, 'flat')}.</div></div>
@@ -403,10 +401,10 @@ async function copyForClaude(r) {
     'Give me 3 concrete things to practice next.', '',
     `Session: ${r.mode}, ${mmss(r.dur)}, ${r.words} words${r.wpm ? `, ${Math.round(r.wpm)} wpm` : ''}.`,
     `Fillers ${r.fillers} (${r.fpm.toFixed(1)}/min): ${r.top.map(t => `${t.term} ${t.n}`).join(', ')}.`,
-    `Hedges ${r.hedges}, take-backs ${r.takebacks}, trail-offs ${r.trails}, repeated words ${r.repeats}, um sounds ${r.ums}.`,
+    `Hedges ${r.hedges}, take-backs ${r.takebacks}, trail-offs ${r.trails}, repeated words ${r.repeats}, um/uh ${r.ums}.`,
     `Melody: pitch variation ${isNaN(r.melSD) ? 'n/a' : r.melSD.toFixed(1)} semitones, flat ${pctS(r.flatPct)} of the time. Statements landed (falling ending): ${pctS(r.landed)}.`,
     `Rate: speed variety ${r.rateCV == null ? 'n/a' : Math.round(r.rateCV * 100) + '%'}, same speed ${pctS(r.stuckPct)} of the time. Volume variety ${r.volSD ? r.volSD.toFixed(1) : 'n/a'} dB, endings faded ${pctS(r.fadePct)}.`,
-    `Pauses: ${r.silent} silent, ${r.filled} filled.`, '',
+    `Pauses (half a second or more): ${r.silent}. Um/uh in transcript: ${r.filled}.`, '',
     'Transcript (note: the microphone may include other people’s words):',
     ...r.segs.map(s => `[${mmss(s.t)}] ${s.text}`)
   ];
@@ -420,6 +418,25 @@ function renderHistory() {
   L.innerHTML = history.map((h, i) => { const r = h.r, d = new Date(r.date); return `<button data-i="${i}"><span><b>${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · ${r.mode === 'meeting' ? 'Meeting' : 'Practice'}</b><br><span class="small mute">${mmss(r.dur)} · ${r.fpm.toFixed(1)} fillers/min · melody ${isNaN(r.melSD) ? '–' : r.melSD.toFixed(1)} st</span></span><span class="mute">›</span></button>`; }).join('');
   L.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { renderReport(history[+b.dataset.i].r); window.scrollTo(0, 0); }));
   if (!$('reportBox').innerHTML && history[0]) renderReport(history[0].r);
+}
+
+// ---------- paste a transcript ----------
+function analyzePasted() {
+  const text = $('pasteIn').value.trim();
+  if (!text) { $('pasteOut').innerHTML = ''; return; }
+  const a = analyze(text, S.custom), c = { filler: 0, hedge: 0, takeback: 0, trail: 0, repeat: 0 }, terms = {};
+  a.hits.forEach(h => { c[h.cat]++; const k = h.term; terms[k] = (terms[k] || 0) + 1; });
+  const top = Object.entries(terms).sort((x, y) => y[1] - x[1]).slice(0, 10), mx = Math.max(1, ...top.map(t => t[1]));
+  const per100 = n => (n / Math.max(1, a.words) * 100).toFixed(1);
+  $('pasteOut').innerHTML = `<div class="report light-bg" style="margin-top:12px"><div class="rsec" style="border:0">
+   <div class="figs" style="margin-bottom:14px">
+    <div class="fig ${c.filler + c.repeat > a.words / 15 ? 'bad' : ''}"><div class="num">${c.filler + c.repeat}</div><b>Fillers</b><span>${per100(c.filler + c.repeat)} per 100 words</span></div>
+    <div class="fig"><div class="num">${c.hedge}</div><b>Hedges</b><span>${per100(c.hedge)} per 100 words</span></div>
+    <div class="fig"><div class="num">${c.takeback + c.trail}</div><b>Take-backs & trail-offs</b><span>“I mean”, “so yeah”…</span></div>
+    <div class="fig"><div class="num">${a.words}</div><b>Words</b><span>one filler every ${c.filler + c.repeat ? Math.round(a.words / (c.filler + c.repeat)) : '–'} words</span></div>
+   </div>
+   <div class="bars">${top.map(([t, n]) => `<div><span>${esc(t)}</span><i style="width:${n / mx * 100}%"></i><b>${n}</b></div>`).join('')}</div>
+   <div class="rtrans" style="margin-top:12px">${highlight(text, a.hits, esc)}</div></div></div>`;
 }
 
 // ---------- drills ----------
@@ -540,7 +557,7 @@ function bindDrill(P) {
     clearInterval(drillTimer);
     drillTimer = setInterval(() => {
       const now = E.time(), u = acousticUms();
-      const wordUms = segs.slice(segSeen).some(s => s.hits.some(h => h.term === 'um' || h.term === 'uh')); segSeen = segs.length;
+      const wordUms = segs.slice(segSeen).some(s => s.hits.some(h => ['um', 'uh', 'er', 'erm', 'ah'].includes(h.term))); segSeen = segs.length;
       if (u > seen || wordUms) { seen = u; start = now; D.resets++; toast('Um. Clock reset.'); }
       D.clock = now - start; D.silent = E.pauses.filter(p => p.t >= take?.t0 && !p.filled).length;
       if (D.clock > S.bestPause) { S.bestPause = Math.floor(D.clock); saveS(); }
@@ -555,7 +572,7 @@ function bindDrill(P) {
       await new Promise(r => setTimeout(r, 1800));
       const ws = wordsIn(st), c = { filler: 0, hedge: 0, takeback: 0, trail: 0, repeat: 0 }; let n = 0;
       ws.forEach(s => { n += s.words; s.hits.forEach(h => c[h.cat]++); });
-      const fills = c.filler + c.repeat + st.ums;
+      const fills = c.filler + c.repeat;
       const first = ws.length ? ws.map(s => s.text).join(' ') : '';
       const structured = /\b(three|two|one|3|2|1)\s+(things|steps|types|ways|reasons|key|big)/i.test(first.slice(0, 120));
       D.r = res([[fills, 'fillers', fills > 4 ? '#c63a17' : '#0f6e6e'], [c.hedge + c.takeback, 'hedges & take-backs'], [st.landed == null ? '–' : Math.round(st.landed * 100) + '%', 'statements landed'], [isNaN(st.sd) ? '–' : st.sd.toFixed(1) + ' st', 'melody']]) +
@@ -584,7 +601,7 @@ function bindDrill(P) {
           tick(ws.length && !soft.length, soft.length ? `Softeners: ${[...new Set(soft)].map(esc).join(', ')}` : ws.length ? 'No hedges or fillers' : 'No transcript came through') +
           (ws.length ? tick(hasNum, hasNum ? 'Includes a number' : 'Add a number') + tick(hasDate, hasDate ? 'Includes a deadline' : 'Add a date or deadline') : '') +
           tick(st.landed != null && st.landed >= 0.5, st.landed == null ? 'Ending not measured: say it as one full sentence' : st.landed >= 0.5 ? 'Landed: your pitch fell at the end' : 'Ended rising, like a question') +
-          tick(st.ums === 0, st.ums ? `${st.ums} “um” sound${st.ums > 1 ? 's' : ''}` : 'No “um” sounds');
+          (ws.length ? '' : tick(st.ums === 0, st.ums ? 'A long held “ummm” sound' : 'No long “ummm” sounds'));
         drawDrill(); return;
       }
       if (await beginTake('say')) { D.r = null; drawDrill(); }
@@ -613,6 +630,7 @@ $('stopM').onclick = endSession;
 $('segF').onclick = () => { $('segF').setAttribute('aria-pressed', 'true'); $('segR').setAttribute('aria-pressed', 'false'); $('found').hidden = false; $('rangeView').hidden = true; };
 $('segR').onclick = () => { $('segR').setAttribute('aria-pressed', 'true'); $('segF').setAttribute('aria-pressed', 'false'); $('found').hidden = true; $('rangeView').hidden = false; drawRange(); };
 $('feltBtn').onclick = feltCheck;
+$('pasteBtn').onclick = analyzePasted;
 $('askIn').value = S.ask;
 function fillSettings() {
   $('customIn').value = S.custom.join(', '); $('sensIn').value = S.sens; $('trIn').checked = S.transcript; $('ignIn').checked = S.ignore;

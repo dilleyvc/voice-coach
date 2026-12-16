@@ -44,11 +44,11 @@ export function analyze(text, custom = []) {
       hits.push({ i, j, cat: p.cat, term: p.term });
     }
   }
-  const rep = /\b([a-z']+)\s+\1\b/gi;
+  const rep = /\b([a-z']+)(?:,?\s+)\1\b/gi;
   let m;
   while ((m = rep.exec(text))) {
     const w = m[1].toLowerCase();
-    if (['that', 'had', 'very', 'no', 'bye', 'yes', 'ha', 'so', 'okay', 'really'].includes(w)) continue;
+    if (['that', 'had', 'very', 'no', 'bye', 'yes', 'ha', 'so', 'okay', 'really', 'do', 'bye'].includes(w)) continue;
     const i = m.index, j = i + m[0].length;
     let free = true;
     for (let k = i; k < j; k++) if (used[k]) { free = false; break; }
