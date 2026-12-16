@@ -8,11 +8,11 @@ export const sd = a => { if (a.length < 2) return 0; const m = mean(a); let v = 
 export const pct = (a, p) => { if (!a.length) return NaN; const s = Float64Array.from(a).sort(); return s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))]; };
 
 export class Engine {
-  constructor() { this.opts = { ignoreOthers: false, sens: 1, ceiling: null }; this.running = false; this.reset(); }
+  constructor() { this.opts = { ignoreOthers: false, sens: 1, ceiling: null }; this.fmax = 600; this.fmin = 55; this.yinThr = 0.2; this.yinMax = 0.35; this.minAgree = 3; this.running = false; this.reset(); }
 
   reset() {
     this.frames = []; this.syl = []; this.phrases = []; this.pauses = []; this.rateWins = [];
-    this.voiced = []; this.home = null; this.recentMed = null; this.gate = -50; this.dbHist = [];
+    this.voiced = []; this.home = null; this.gate = -50; this.dbHist = [];
     this.inPhrase = false; this.phA = 0; this.lastSp = -1; this.lastSpI = 0; this.lastEnd = null;
     this.n = 0; this.nextWin = 5; this.smooth = []; this.otherT = -9; this.hopS = 0.015;
   }
@@ -25,17 +25,7 @@ export class Engine {
     const AC = window.AudioContext || window.webkitAudioContext;
     this.ctx = new AC();
     try { await this.ctx.resume(); } catch (e) { /* ignore */ }
-    const sr = this.ctx.sampleRate;
-    this.k = Math.max(1, Math.round(sr / 8000));
-    this.sr2 = sr / this.k;
-    this.W = Math.round(0.032 * this.sr2);
-    this.hop = Math.round(0.015 * this.sr2);
-    this.hopS = this.hop / this.sr2;
-    this.tmin = Math.floor(this.sr2 / 420);
-    this.tmax = Math.ceil(this.sr2 / 65);
-    this.buf = new Float32Array(Math.round(this.sr2 * 10));
-    this.len = 0; this.pos = 0; this.acc = 0; this.accN = 0;
-    this.d = new Float32Array(this.tmax + 2);
+    this.configure(this.ctx.sampleRate);
     const src = this.ctx.createMediaStreamSource(this.stream);
     const mute = this.ctx.createGain(); mute.gain.value = 0; mute.connect(this.ctx.destination);
     let node = null;
@@ -53,6 +43,22 @@ export class Engine {
     src.connect(node); node.connect(mute);
     this.src = src; this.node = node; this.running = true;
   }
+
+  configure(sr) {
+    this.k = Math.max(1, Math.round(sr / 16000));
+    this.sr2 = sr / this.k;
+    this.W = Math.round(0.032 * this.sr2);
+    this.hop = Math.round(0.015 * this.sr2);
+    this.hopS = this.hop / this.sr2;
+    this.tmax = Math.ceil(this.sr2 / this.fmin);
+    this.setFmax(this.fmax);
+    this.buf = new Float32Array(Math.round(this.sr2 * 10));
+    this.len = 0; this.pos = 0; this.acc = 0; this.accN = 0;
+    this.d = new Float32Array(this.tmax + 2);
+  }
+
+  // Raise the pitch ceiling for drills like the siren; lower it again for speech.
+  setFmax(f) { this.fmax = f; if (this.sr2) this.tmin = Math.max(2, Math.floor(this.sr2 / f)); }
 
   stop() {
     if (!this.running) return;
@@ -91,11 +97,13 @@ export class Engine {
     }
     let run = 0;
     for (let t = 1; t <= tmax; t++) { run += d[t]; d[t] = run > 0 ? d[t] * t / run : 1; }
-    let tau = -1;
+    let tau = -1, best = this.tmin;
     for (let t = this.tmin; t <= tmax; t++) {
-      if (d[t] < 0.15) { while (t + 1 <= tmax && d[t + 1] < d[t]) t++; tau = t; break; }
+      if (d[t] < this.yinThr) { while (t + 1 <= tmax && d[t + 1] < d[t]) t++; tau = t; break; }
+      if (d[t] < d[best]) best = t;
     }
-    if (tau < 0) return 0;
+    // No clear dip under the threshold: fall back to the deepest dip if the frame is still fairly periodic.
+    if (tau < 0) { if (d[best] < this.yinMax) tau = best; else return 0; }
     let tt = tau;
     if (tau > 1 && tau < tmax) {
       const a = d[tau - 1], bb = d[tau], c = d[tau + 1], den = a - 2 * bb + c;
@@ -116,29 +124,23 @@ export class Engine {
     if (this.n % 33 === 0 && H.length > 60) {
       this.gate = Math.min(-22, Math.max(pct(H, 0.1) + 9, pct(H, 0.95) - 30, -75));
     }
-    let m = NaN, sp = db >= this.gate;
+    let mr = NaN, sp = db >= this.gate;
     if (sp) {
       const f = this.yin(o);
       if (f) {
-        m = midiOf(f);
-        if (this.recentMed != null && this.voiced.length >= 30 && Math.abs(m - this.recentMed) > 7) m = NaN;
-        if (!isNaN(m) && this.opts.ignoreOthers && this.home != null && this.voiced.length > 300) {
+        mr = midiOf(f);
+        if (this.opts.ignoreOthers && this.home != null && this.voiced.length > 300) {
           const ceil = this.opts.ceiling != null ? this.opts.ceiling + 1 : this.home + 10;
-          if (m > ceil) { m = NaN; this.otherT = t; }
+          if (mr > ceil) { mr = NaN; this.otherT = t; }
         }
       }
-      if (this.opts.ignoreOthers && t - this.otherT < 0.3) { sp = false; m = NaN; }
-    }
-    if (!isNaN(m)) {
-      const V = this.voiced; V.push(m);
-      if (V.length % 20 === 0) this.recentMed = pct(V.slice(-80), 0.5);
-      if (V.length === 10) this.recentMed = pct(V, 0.5);
-      if (V.length % 100 === 0 || V.length === 40) this.home = pct(V.length > 4000 ? V.slice(-4000) : V, 0.5);
+      if (this.opts.ignoreOthers && t - this.otherT < 0.3) { sp = false; mr = NaN; }
     }
     const sm = this.smooth; sm.push(db); if (sm.length > 3) sm.shift();
     const s = (sm[0] + (sm[1] ?? sm[0]) + (sm[2] ?? sm[0])) / 3;
     const F = this.frames;
-    F.push({ t, db, m, sp, s });
+    F.push({ t, db, m: NaN, mr, sp, s });
+    this.settle(F.length - 1 - 4);
     // syllable nuclei: local peaks of the smoothed loudness
     const L = F.length, c = L - 5;
     if (c >= 10) {
@@ -167,6 +169,23 @@ export class Engine {
       this.closePhrase();
     }
     if (t >= this.nextWin) { this.makeWin(this.nextWin - 5, this.nextWin); this.nextWin += 5; }
+  }
+
+  // Pitch is confirmed 4 frames (60 ms) late: a frame keeps its pitch only if it agrees with the
+  // median of its 9-frame neighbourhood. This removes octave-error spikes but follows real glides.
+  settle(i) {
+    if (i < 0) return;
+    const F = this.frames, f = F[i];
+    if (isNaN(f.mr)) return;
+    const w = [];
+    for (let j = Math.max(0, i - 4); j <= Math.min(F.length - 1, i + 4); j++) if (!isNaN(F[j].mr)) w.push(F[j].mr);
+    if (w.length < this.minAgree) return;
+    w.sort((a, b) => a - b);
+    const med = w[w.length >> 1];
+    if (Math.abs(f.mr - med) > 2) return;
+    f.m = f.mr;
+    const V = this.voiced; V.push(f.m);
+    if (V.length % 100 === 0 || V.length === 40) this.home = pct(V.length > 4000 ? V.slice(-4000) : V, 0.5);
   }
 
   countSyl(t0, t1) {
@@ -261,6 +280,9 @@ export class Engine {
 
   endings(n = 4) { return this.phrases.filter(p => p.end).slice(-n).map(p => p.end); }
 
+  // Gap between speech loudness and the room's background, in dB. Under ~20 dB, pitch reads low.
+  noiseMargin() { const H = this.dbHist; return H.length > 300 ? pct(H, 0.95) - pct(H, 0.05) : null; }
+
   lastPhrase() {
     for (let i = this.phrases.length - 1; i >= 0; i--) { const p = this.phrases[i]; if (!p.um && p.dur >= 0.6 && p.nv >= 10) return p; }
     return null;
@@ -278,7 +300,7 @@ export class Engine {
     const fades = words.filter(p => p.drop != null);
     const sdb = syl.map(x => x.db);
     return {
-      dur: t1 - t0, speech, voicedS: ms.length * this.hopS,
+      dur: t1 - t0, speech, voicedS: ms.length * this.hopS, lo1: pct(ms, 0.01), hi1: pct(ms, 0.99),
       sd: sd(ms), lo: pct(ms, 0.05), hi: pct(ms, 0.95), med: pct(ms, 0.5), lo3: pct(ms, 0.03), hi3: pct(ms, 0.97),
       rate: speech >= 0.8 ? syl.length / speech : null, syl: syl.length,
       dbSD: sd(dbs), punch: sdb.length >= 3 ? Math.max(...sdb) - pct(sdb, 0.5) : null,

@@ -205,6 +205,7 @@ function render() {
     const tail = segs.slice(-4).map(s => highlight(s.text, s.hits, esc)).join(' ');
     $('trP').innerHTML = tail + (interim ? ` <span class="interim">${esc(interim)}</span>` : '') || '<span class="mute">Words appear here as you talk.</span>';
     $('trP').scrollTop = 1e6;
+    const nm = E.noiseMargin(); $('noiseWarn').hidden = !(nm != null && nm < 20);
     if (!$('rangeView').hidden) drawRange();
   }
   if (mode === 'meeting') {
@@ -328,6 +329,7 @@ function buildReport(m) {
     volSD: all.dbSD, fadePct: fades.length ? fades.filter(p => p.fade).length / fades.length : null,
     silent: E.pauses.filter(p => !p.filled).length, filled: E.pauses.filter(p => p.filled).length,
     landed: ends.length >= 3 ? ends.filter(p => p.end === 'fall').length / ends.length : null, rising: ends.filter(p => p.end === 'rise').length,
+    noise: E.noiseMargin(),
     segs: segs.map(s => ({ t: s.t, text: s.text, hits: s.hits }))
   };
   r.tips = tips(r);
@@ -376,6 +378,7 @@ function renderReport(r, el = $('reportBox')) {
    ${fig(isNaN(r.melSD) ? '–' : r.melSD.toFixed(1), 'st', 'Melody', `${mv} · flat ${pctS(r.flatPct)} of the time`, r.melSD < 2.5)}
    ${fig(r.silent, '', 'Silent pauses', `${r.filled} filled with “um”`, r.filled > r.silent)}
   </div>
+  ${r.noise != null && r.noise < 20 ? '<div class="small" style="margin-top:12px;color:#c63a17">The room was noisy, so pitch and pause numbers likely read low.</div>' : ''}
   <div class="small" style="margin-top:12px;color:#555b60">Rate stuck: ${times(r.stuck, 'stuck')}. Flat: ${times(r.flat, 'flat')}.</div></div>
   <div class="rsec"><h3>Words that sound unsure</h3><div class="figs" style="margin-bottom:14px">
    ${fig(r.fpm.toFixed(1), '/min', 'Fillers', `${r.fillers} total · goal under 4/min`, r.fpm > 4)}
@@ -461,7 +464,7 @@ function drawDrill() {
   const back = '<button class="btn ghost small" data-back style="margin-bottom:12px;color:var(--soft);border-color:var(--line)">‹ All drills</button>';
   const recBtn = (id, label) => `<button class="btn" data-${id}>${take && take.label === id ? 'Stop' : label}</button>`;
   if (D.id === 'siren') {
-    body = `<p>Slide your voice from your lowest comfortable note up to your highest and back down, like a siren, on an “ooo”. Do it twice. It takes 8 seconds.</p>
+    body = `<p>On an “ooo”, slide slowly from your lowest note up to your highest and back down, like a siren. Go as high as you can, falsetto included. Do it twice in 8 seconds, somewhere quiet.</p>
       ${D.counting ? `<div class="big-timer">${D.left}</div><p style="text-align:center">Keep sliding…</p>` : `<button class="btn" data-go>${S.siren ? 'Measure again' : 'Start the siren'}</button>`}
       ${D.result ? res([[D.result.span + ' st', 'your full range'], [noteName(D.result.lo) + '–' + noteName(D.result.hi), 'lowest to highest']]) + '<p class="small">The Pitch range view now uses this as your outer lines.</p>' : ''}`;
   } else if (D.id === 'fastslow') {
@@ -511,13 +514,14 @@ function bindDrill(P) {
   };
   if (D.id === 'siren') on('[data-go]', async () => {
     if (!(await beginTake('siren'))) return;
+    E.setFmax(1100);
     D.counting = true; D.left = 8; D.result = null; drawDrill();
     clearInterval(drillTimer);
     drillTimer = setInterval(() => {
       D.left--; if (D.left > 0) { drawDrill(); return; }
-      clearInterval(drillTimer); const st = endTake(); D.counting = false;
-      if (st.voicedS < 1.5 || isNaN(st.lo3)) { toast('Couldn’t hear enough. Try again louder.'); drawDrill(); return; }
-      const lo = Math.round(st.lo3), hi = Math.round(st.hi3);
+      clearInterval(drillTimer); const st = endTake(); D.counting = false; E.setFmax(600);
+      if (st.voicedS < 1.5 || isNaN(st.lo1)) { toast('Couldn’t hear enough. Try again louder.'); drawDrill(); return; }
+      const lo = Math.round(st.lo1), hi = Math.round(st.hi1);
       S.siren = { lo, hi, date: new Date().toISOString() }; saveS(); E.opts.ceiling = hi;
       D.result = { lo, hi, span: hi - lo }; drawDrill();
     }, 1000);

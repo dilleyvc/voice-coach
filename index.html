@@ -158,6 +158,7 @@ input[type=range]{width:100%;accent-color:var(--acc)}
     </div>
     <div class="stack" id="p-live" hidden>
       <div class="cue" id="cue"><div class="k" id="cueK">LISTENING</div><div class="t" id="cueT">Start talking. Cues appear one at a time.</div></div>
+      <div class="err" id="noiseWarn" hidden style="margin:0">It’s noisy here, so pitch and pause numbers will read low. A quieter spot gives true numbers.</div>
       <div class="seg"><button id="segF" aria-pressed="true">Five foundations</button><button id="segR" aria-pressed="false">Pitch range</button></div>
       <div class="stack" id="found">
         <div class="row" id="rowRate"><div><b>Rate</b><div class="v" id="vRate">–</div></div><canvas id="cvRate"></canvas><span class="st" id="sRate">Listening</span></div>
