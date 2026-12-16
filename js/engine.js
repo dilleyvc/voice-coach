@@ -5,13 +5,16 @@ export const hzOf = m => 440 * 2 ** ((m - 69) / 12);
 export const noteName = m => { const r = Math.round(m); return NOTES[((r % 12) + 12) % 12] + (Math.floor(r / 12) - 1); };
 export const mean = a => { if (!a.length) return NaN; let s = 0; for (const x of a) s += x; return s / a.length; };
 export const sd = a => { if (a.length < 2) return 0; const m = mean(a); let v = 0; for (const x of a) v += (x - m) ** 2; return Math.sqrt(v / a.length); };
+// Robust spread: half the distance between the 16th and 84th percentiles. Equals the SD for a normal
+// distribution but isn't thrown off by the odd pitch-tracking glitch.
+export const spread = a => a.length < 10 ? 0 : (pct(a, 0.84) - pct(a, 0.16)) / 2;
 export const pct = (a, p) => { if (!a.length) return NaN; const s = Float64Array.from(a).sort(); return s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))]; };
 
 export class Engine {
-  constructor() { this.opts = { ignoreOthers: false, sens: 1, ceiling: null }; this.fmax = 600; this.fmin = 55; this.yinThr = 0.2; this.yinMax = 0.35; this.minAgree = 3; this.running = false; this.reset(); }
+  constructor() { this.opts = { ignoreOthers: false, sens: 1, ceiling: null }; this.fmax = 600; this.fmin = 55; this.yinThr = 0.2; this.yinMax = 0.35; this.minAgree = 3; this.wide = false; this.octGuard = 8; this.running = false; this.reset(); }
 
   reset() {
-    this.frames = []; this.syl = []; this.phrases = []; this.pauses = []; this.rateWins = [];
+    this.frames = []; this.syl = []; this.hums = []; this.run = []; this.runGap = 0; this.phrases = []; this.pauses = []; this.rateWins = [];
     this.voiced = []; this.home = null; this.gate = -50; this.dbHist = [];
     this.inPhrase = false; this.phA = 0; this.lastSp = -1; this.lastSpI = 0; this.lastEnd = null;
     this.n = 0; this.nextWin = 5; this.smooth = []; this.otherT = -9; this.hopS = 0.015;
@@ -104,6 +107,16 @@ export class Engine {
     }
     // No clear dip under the threshold: fall back to the deepest dip if the frame is still fairly periodic.
     if (tau < 0) { if (d[best] < this.yinMax) tau = best; else return 0; }
+    // Octave-up guard: if this reads far above your home pitch but the period twice as long is also
+    // a clear dip, the true pitch is the lower one (a classic pitch-tracker octave error).
+    if (!this.wide && this.home != null && this.voiced.length >= 200) {
+      const m = midiOf(this.sr2 / tau);
+      if (m > this.home + this.octGuard) {
+        let t2 = Math.min(tmax, tau * 2);
+        for (let t = Math.max(this.tmin, t2 - 3); t <= Math.min(tmax, t2 + 3); t++) if (d[t] < d[t2]) t2 = t;
+        if (d[t2] < this.yinMax) tau = t2;
+      }
+    }
     let tt = tau;
     if (tau > 1 && tau < tmax) {
       const a = d[tau - 1], bb = d[tau], c = d[tau + 1], den = a - 2 * bb + c;
@@ -161,7 +174,7 @@ export class Engine {
         this.inPhrase = true; this.phA = F.length - 1;
         if (this.lastEnd != null) {
           const gap = t - this.lastEnd;
-          if (gap >= 0.5) this.pauses.push({ t: this.lastEnd, dur: gap, filled: false });
+          if (gap >= 0.5) { const p = { t: this.lastEnd, dur: gap, filled: false }; p.filled = this.hums.some(h => h.t0 <= p.t + p.dur + 0.6 && h.t1 >= p.t - 0.6); this.pauses.push(p); }
         }
       }
       this.lastSp = t; this.lastSpI = F.length - 1;
@@ -175,17 +188,53 @@ export class Engine {
   // median of its 9-frame neighbourhood. This removes octave-error spikes but follows real glides.
   settle(i) {
     if (i < 0) return;
+    const f = this.frames[i];
+    if (this.pitchOk(i)) {
+      f.m = f.mr;
+      const V = this.voiced; V.push(f.m);
+      if (V.length % 100 === 0 || V.length === 40) this.home = pct(V.length > 4000 ? V.slice(-4000) : V, 0.5);
+    }
+    this.humStep(f);
+  }
+
+  pitchOk(i) {
     const F = this.frames, f = F[i];
-    if (isNaN(f.mr)) return;
+    if (isNaN(f.mr)) return false;
+    // Speech stays within about an octave of your home pitch; anything far outside is almost always
+    // an octave error or a hiss mistaken for pitch. The siren drill turns this off (wide = true).
+    if (!this.wide && this.home != null && this.voiced.length >= 200 && (f.mr > this.home + 15 || f.mr < this.home - 13)) return false;
     const w = [];
     for (let j = Math.max(0, i - 4); j <= Math.min(F.length - 1, i + 4); j++) if (!isNaN(F[j].mr)) w.push(F[j].mr);
-    if (w.length < this.minAgree) return;
+    if (w.length < this.minAgree) return false;
     w.sort((a, b) => a - b);
-    const med = w[w.length >> 1];
-    if (Math.abs(f.mr - med) > 2) return;
-    f.m = f.mr;
-    const V = this.voiced; V.push(f.m);
-    if (V.length % 100 === 0 || V.length === 40) this.home = pct(V.length > 4000 ? V.slice(-4000) : V, 0.5);
+    return Math.abs(f.mr - w[w.length >> 1]) <= 2;
+  }
+
+  // Hesitation sounds ("um", "uh", a drawn-out "sooo"): at least 0.3 s of voice holding one pitch
+  // (within 1.5 semitones) at a steady loudness. Ordinary syllables move too much to qualify.
+  humStep(f) {
+    const R = this.run;
+    if (isNaN(f.m)) {
+      if (++this.runGap > 2) { this.flushHum(); this.run = []; }
+      return;
+    }
+    this.runGap = 0;
+    if (R.length) {
+      let lo = f.m, hi = f.m;
+      for (const r of R) { if (r.m < lo) lo = r.m; if (r.m > hi) hi = r.m; }
+      if (hi - lo > 1.5) { this.flushHum(); this.run = [f]; return; }
+    }
+    R.push(f);
+  }
+
+  flushHum() {
+    const R = this.run, n = R.length;
+    if (n < 20 || this.wide) return;
+    const core = R.slice(Math.floor(n / 5), n - Math.floor(n / 5)).map(r => r.db);
+    if (Math.max(...core) - Math.min(...core) > 6) return;
+    const h = { t0: R[0].t, t1: R[n - 1].t + this.hopS };
+    this.hums.push(h);
+    for (const p of this.pauses) if (h.t0 <= p.t + p.dur + 0.6 && h.t1 >= p.t - 0.6) p.filled = true;
   }
 
   countSyl(t0, t1) {
@@ -249,7 +298,7 @@ export class Engine {
   melody(win = 10) {
     const t = this.time(), ms = [];
     for (let i = this.frames.length - 1; i >= 0; i--) { const f = this.frames[i]; if (f.t < t - win) break; if (!isNaN(f.m)) ms.push(f.m); }
-    return { sd: sd(ms), n: ms.length, voicedS: ms.length * this.hopS, lo: pct(ms, 0.05), hi: pct(ms, 0.95) };
+    return { sd: spread(ms), n: ms.length, voicedS: ms.length * this.hopS, lo: pct(ms, 0.05), hi: pct(ms, 0.95) };
   }
 
   rateState() {
@@ -301,10 +350,10 @@ export class Engine {
     const sdb = syl.map(x => x.db);
     return {
       dur: t1 - t0, speech, voicedS: ms.length * this.hopS, lo1: pct(ms, 0.01), hi1: pct(ms, 0.99),
-      sd: sd(ms), lo: pct(ms, 0.05), hi: pct(ms, 0.95), med: pct(ms, 0.5), lo3: pct(ms, 0.03), hi3: pct(ms, 0.97),
+      sd: spread(ms), lo: pct(ms, 0.05), hi: pct(ms, 0.95), med: pct(ms, 0.5), lo3: pct(ms, 0.03), hi3: pct(ms, 0.97),
       rate: speech >= 0.8 ? syl.length / speech : null, syl: syl.length,
       dbSD: sd(dbs), punch: sdb.length >= 3 ? Math.max(...sdb) - pct(sdb, 0.5) : null,
-      ums: ph.filter(p => p.um).length,
+      ums: this.hums.filter(h => h.t0 >= t0 && h.t0 <= t1).length,
       pauses: this.pauses.filter(p => p.t >= t0 && p.t <= t1),
       ends, landed: ends.length ? ends.filter(e => e === 'fall').length / ends.length : null,
       fadeFrac: fades.length ? fades.filter(p => p.fade).length / fades.length : null

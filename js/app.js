@@ -27,7 +27,7 @@ const counts = (since = -1) => {
   for (const s of segs) { if (s.t < since) continue; c.words += s.words; for (const h of s.hits) c[h.cat]++; }
   return c;
 };
-const acousticUms = (since = -1) => E.phrases.filter(p => p.um && p.t0 >= since).length;
+const acousticUms = (since = -1) => E.hums.filter(h => h.t0 >= since).length;
 
 async function lockScreen() { try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) { wake = null; } }
 function unlockScreen() { try { wake && wake.release(); } catch (e) { /* ignore */ } wake = null; }
