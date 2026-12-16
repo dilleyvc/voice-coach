@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1f1f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Voice coach</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%230b1f1f%22/%3E%3Cpath d=%22M5 18l5-7 5 10 5-12 4 9 3-3%22 fill=%22none%22 stroke=%22%23ff6a45%22 stroke-width=%223%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,800&family=Inter:wght@400;600;700&display=swap">
+<style>
+:root{--bg:#0b1f1f;--panel:#102b2b;--panel2:#143434;--ink:#eef4f1;--soft:#c4d8d3;--mute:#9db8b1;--acc:#ff6a45;--accSoft:#ffb39f;--good:#4fd1c5;--goodSoft:#8ee8df;--warn:#e0a030;--warnSoft:#f0c674;--violet:#8f7cf0;--line:#22403e}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);overflow-x:clip}
+h1,h2,h3,.num{font-family:Archivo,Inter,sans-serif;font-stretch:112%;font-weight:800;line-height:1.1;margin:0}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--goodSoft);outline-offset:2px}
+.wrap{max-width:560px;margin:0 auto;padding:14px 16px 40px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.brand{font-family:Archivo,Inter,sans-serif;font-stretch:112%;font-weight:800;font-size:18px}
+.rec{display:none;align-items:center;gap:8px;font-weight:600}
+.rec i{width:9px;height:9px;border-radius:50%;background:var(--acc);animation:pulse 1.4s infinite}
+.running .rec{display:flex}
+@keyframes pulse{50%{opacity:.35}}
+.icon{background:none;border:0;min-width:44px;min-height:44px;border-radius:12px;color:var(--soft);display:grid;place-items:center}
+.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--panel2);border-radius:999px;padding:4px;gap:2px;margin-bottom:14px}
+.tabs button{border:0;background:none;color:var(--soft);border-radius:999px;min-height:40px;font-size:14px;font-weight:600}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--bg)}
+.view{display:none}.view.on{display:block}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;border:0;border-radius:999px;background:var(--acc);color:#1d0b05;font-weight:700;font-size:16px;padding:0 20px}
+.btn.light{background:var(--ink);color:var(--bg)}
+.btn.ghost{background:transparent;color:var(--soft);border:1px solid var(--line)}
+.btn.small{min-height:44px;font-size:15px;width:auto}
+.panel{background:var(--panel);border-radius:16px;padding:12px 14px}
+.mute{color:var(--mute)}.small{font-size:13px}.tiny{font-size:12px}
+.stack{display:grid;gap:10px}
+.idle h1{font-size:34px;margin:10px 0 8px}
+.idle p{color:var(--soft);margin:0 0 16px}
+.cue{border-radius:14px;padding:12px 14px;background:var(--panel2);color:var(--soft)}
+.cue.hot{background:var(--acc);color:#1d0b05}
+.cue .k{font-size:12px;font-weight:700;letter-spacing:.02em}
+.cue .t{font-size:16px;line-height:1.35;margin-top:2px}
+.seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid var(--line);border-radius:12px;padding:3px;gap:3px}
+.seg button{border:0;background:none;color:var(--soft);min-height:40px;border-radius:9px;font-weight:600;font-size:14px}
+.seg button[aria-pressed=true]{background:#1d4a47;color:var(--ink)}
+.row{background:var(--panel);border-radius:14px;padding:10px 12px;display:grid;grid-template-columns:88px minmax(0,1fr) 96px;gap:10px;align-items:center}
+.row.flag{outline:2px solid var(--acc)}
+.row b{font-size:15px}
+.row .v{font-size:12px;color:var(--mute)}
+.row canvas{width:100%;height:34px;display:block}
+.row .st{font-size:12px;font-weight:700;text-align:right}
+.dots{display:flex;gap:4px;flex-wrap:wrap}
+.dots i{width:10px;height:10px;border-radius:50%;background:var(--good)}
+.dots i.f{background:var(--acc)}
+.strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;text-align:center;margin-top:6px}
+.strip .num{font-size:24px}
+.strip .tiny{color:var(--soft)}
+.transcript{font-size:15px;line-height:1.55;max-height:150px;overflow:auto}
+.transcript .interim{color:var(--mute)}
+mark{border-radius:4px;padding:0 3px;color:#1d0b05;background:var(--acc)}
+mark.hedge{background:var(--warnSoft)}mark.takeback{background:#c9b8ff}mark.trail{background:#ffd0a8}mark.repeat{background:var(--accSoft)}
+.light-bg mark{color:#1d0b05}
+#rangeCv{width:100%;height:min(52vh,400px);display:block}
+.stats3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;text-align:center}
+.stats3>div{background:var(--panel);border-radius:12px;padding:8px 4px}
+.stats3 .num{font-size:22px}
+.card-light{background:var(--ink);color:var(--bg);border-radius:16px;padding:12px 14px}
+.card-light .btn{background:var(--bg);color:var(--ink);min-height:46px}
+/* meeting */
+.meeting-live{background:#050a0a}
+.meeting-live .tabs,.meeting-live .top .brand{opacity:.35}
+.orb{width:min(58vw,240px);aspect-ratio:1;border-radius:50%;margin:24px auto 18px;transition:background .8s,box-shadow .8s}
+.mstate{text-align:center}
+.mstate h2{font-size:28px}
+.mnums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));text-align:center;margin:22px 0}
+.mnums .num{font-size:30px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:13px;color:var(--mute)}
+.legend span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;background:var(--c);vertical-align:-1px}
+.askcard{border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin:0 0 16px;color:var(--soft)}
+/* drills */
+.drill{background:var(--panel);border-radius:14px;padding:11px 12px;display:grid;grid-template-columns:76px minmax(0,1fr) auto;gap:10px;align-items:center;border:0;text-align:left;width:100%;color:var(--ink);min-height:56px}
+.drill .tag{font-size:11px;font-weight:700;color:var(--goodSoft)}
+.drill .tag.c{color:var(--accSoft)}
+.dpanel{background:var(--ink);color:var(--bg);border-radius:20px;padding:16px}
+.dpanel h2{font-size:22px;margin:4px 0 8px}
+.dpanel .k{font-size:12px;font-weight:700;color:#0f6e6e}
+.dpanel p{margin:0 0 10px}
+.dpanel .btn.ghost{color:var(--bg);border-color:#b9c9c5}
+.res{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+.res>div{background:#fff;border-radius:12px;padding:8px 10px}
+.res .num{font-size:22px}
+.res .tiny{color:#4b5d5a}
+.big-timer{font-family:Archivo,Inter,sans-serif;font-stretch:112%;font-weight:800;font-size:56px;text-align:center;margin:6px 0}
+.line{font-size:18px;font-weight:600;line-height:1.35;background:#fff;border-radius:12px;padding:10px 12px;margin:6px 0}
+.line em{font-style:normal;background:#ffd9cd;border-radius:4px;padding:0 4px}
+/* report */
+.report{background:#fff;color:#141414;border-radius:20px;overflow:hidden}
+.rhead{background:#0c3434;color:var(--ink);padding:18px 16px}
+.rhead h2{font-size:26px;margin:6px 0 10px}
+.rsec{padding:16px;border-top:1px solid #e3e3df}
+.rsec h3{font-size:19px;margin:0 0 10px}
+.figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 14px}
+.fig{border-top:4px solid #141414;padding-top:8px}
+.fig.bad{border-color:var(--acc)}.fig.bad .num{color:#c63a17}
+.fig .num{font-size:30px}
+.fig b{display:block;font-size:14px}
+.fig span{font-size:13px;color:#555b60}
+.bars{display:grid;gap:6px;font-size:14px}
+.bars>div{display:grid;grid-template-columns:96px minmax(0,1fr) 34px;gap:8px;align-items:center}
+.bars i{display:block;height:14px;background:var(--acc);border-radius:3px}
+.bars b{text-align:right}
+.rtrans{background:#f4f4f1;border-radius:12px;padding:12px;font-size:15px;line-height:1.6;max-height:340px;overflow:auto}
+.trend{display:flex;align-items:flex-end;gap:8px;height:110px;border-bottom:1px solid #e3e3df}
+.trend>div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;font-size:12px;height:100%}
+.trend i{display:block;width:100%;background:var(--acc);border-radius:4px 4px 0 0}
+.tl{display:flex;gap:8px;font-size:11px;color:#555b60;margin-top:4px}.tl span{flex:1;text-align:center}
+.next{background:#0c3434;color:var(--ink);border-radius:14px;padding:14px}
+.hist{display:grid;gap:8px}
+.hist button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;text-align:left;background:var(--panel);border:0;border-radius:12px;padding:12px 14px;color:var(--ink);min-height:56px}
+label.f{display:grid;gap:6px;font-size:14px;font-weight:600}
+input[type=text],textarea{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:16px;color:var(--ink);width:100%}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.toggle{display:flex;justify-content:space-between;align-items:center;gap:12px;background:var(--panel);border-radius:12px;padding:12px 14px;font-size:15px}
+.toggle input{width:22px;height:22px;accent-color:var(--acc)}
+.err{background:#3a1f17;color:var(--accSoft);border-radius:12px;padding:12px 14px;font-size:14px;margin-top:10px}
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-weight:600;font-size:14px;opacity:0;transition:opacity .3s;pointer-events:none}
+.toast.on{opacity:1}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <span class="brand">Voice coach</span>
+    <span class="rec"><i></i><span id="clock">0:00</span></span>
+    <button class="icon" id="gear" aria-label="Settings"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg></button>
+  </div>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-v="practice" aria-selected="true">Practice</button>
+    <button role="tab" data-v="meeting" aria-selected="false">Meeting</button>
+    <button role="tab" data-v="drills" aria-selected="false">Drills</button>
+    <button role="tab" data-v="sessions" aria-selected="false">Sessions</button>
+  </div>
+
+  <!-- PRACTICE -->
+  <section class="view on" id="v-practice">
+    <div class="idle" id="p-idle">
+      <h1>Practice out loud</h1>
+      <p>Talk for a few minutes about anything. You’ll see your five vocal foundations live: rate, volume, melody, pause and tonality, plus the words that make you sound unsure.</p>
+      <button class="btn" id="startP">Start practice</button>
+      <p class="small mute" style="margin-top:12px">Your audio never leaves this phone. Transcripts come from your browser’s speech recognition.</p>
+      <div id="p-err"></div>
+    </div>
+    <div class="stack" id="p-live" hidden>
+      <div class="cue" id="cue"><div class="k" id="cueK">LISTENING</div><div class="t" id="cueT">Start talking. Cues appear one at a time.</div></div>
+      <div class="seg"><button id="segF" aria-pressed="true">Five foundations</button><button id="segR" aria-pressed="false">Pitch range</button></div>
+      <div class="stack" id="found">
+        <div class="row" id="rowRate"><div><b>Rate</b><div class="v" id="vRate">–</div></div><canvas id="cvRate"></canvas><span class="st" id="sRate">Listening</span></div>
+        <div class="row" id="rowVol"><div><b>Volume</b><div class="v" id="vVol">–</div></div><canvas id="cvVol"></canvas><span class="st" id="sVol">Listening</span></div>
+        <div class="row" id="rowMel"><div><b>Melody</b><div class="v" id="vMel">–</div></div><canvas id="cvMel"></canvas><span class="st" id="sMel">Listening</span></div>
+        <div class="row" id="rowPause"><div><b>Pause</b><div class="v" id="vPause">0 silent</div></div><div class="dots" id="dots"></div><span class="st" id="sPause"></span></div>
+        <div class="row"><div><b>Tonality</b><div class="v">emotion</div></div><div class="tiny mute">Trained in Drills and in your video review</div><span class="st mute">Not live</span></div>
+      </div>
+      <div class="stack" id="rangeView" hidden>
+        <div class="panel" style="padding:10px"><canvas id="rangeCv"></canvas></div>
+        <div class="stats3"><div><div class="num" id="rUsed" style="color:var(--accSoft)">–</div><div class="tiny">of your range used</div></div><div><div class="num" id="rLast">–</div><div class="tiny">last 10 s</div></div><div><div class="num" id="rHigh">–</div><div class="tiny">highest today</div></div></div>
+        <div class="card-light stack"><div class="small" id="feltMsg"><b>Felt check.</b> Right after a line you think was expressive, tap the button to see what it really measured.</div><button class="btn" id="feltBtn">That felt big. Check it</button></div>
+        <p class="tiny mute" id="rangeNote" style="margin:0"></p>
+      </div>
+      <div class="panel">
+        <div class="tiny mute" style="display:flex;justify-content:space-between"><span>Words that sound unsure</span><span id="trState"></span></div>
+        <div class="strip"><div><div class="num" id="nFill" style="color:var(--accSoft)">0</div><div class="tiny">fillers</div></div><div><div class="num" id="nHedge" style="color:var(--warnSoft)">0</div><div class="tiny">hedges</div></div><div><div class="num" id="nTake">0</div><div class="tiny">take-backs</div></div><div><div class="num" id="nLand">–</div><div class="tiny">landed</div></div></div>
+      </div>
+      <div class="panel"><div class="tiny mute">Live transcript</div><div class="transcript" id="trP"></div></div>
+      <button class="btn light" id="stopP">Stop and see report</button>
+    </div>
+  </section>
+
+  <!-- MEETING -->
+  <section class="view" id="v-meeting">
+    <div class="idle" id="m-idle">
+      <h1>Meeting mode</h1>
+      <p>A dim, glanceable screen for real conversations. Set the phone face-up nearby. The circle only changes colour when you drift.</p>
+      <label class="f" style="margin-bottom:14px">Your one ask for this meeting (optional)<input type="text" id="askIn" placeholder="You stay full-time at $70K a month by March"></label>
+      <button class="btn" id="startM">Start meeting mode</button>
+      <p class="small mute" style="margin-top:12px">On calls, use headphones so the other person’s voice isn’t counted.</p>
+      <div id="m-err"></div>
+    </div>
+    <div id="m-live" hidden>
+      <div class="askcard" id="askShow" hidden></div>
+      <div class="orb" id="orb"></div>
+      <div class="mstate"><h2 id="mWord">Listening</h2><div class="mute small" id="mSub">Start talking.</div></div>
+      <div class="mnums"><div><div class="num" id="mFill">0</div><div class="tiny mute">fillers</div></div><div><div class="num" id="mWpm">–</div><div class="tiny mute">wpm</div></div><div><div class="num" id="mLand">–</div><div class="tiny mute">landed</div></div></div>
+      <div class="legend" style="margin-bottom:18px"><span style="--c:var(--good)">Lively</span><span style="--c:var(--warn)">Going flat</span><span style="--c:var(--violet)">Same speed</span><span style="--c:var(--acc)">Filler streak</span></div>
+      <button class="btn ghost" id="stopM">End and save</button>
+    </div>
+  </section>
+
+  <!-- DRILLS -->
+  <section class="view" id="v-drills">
+    <div id="d-list" class="stack"></div>
+    <div id="d-panel" hidden></div>
+  </section>
+
+  <!-- SESSIONS -->
+  <section class="view" id="v-sessions">
+    <div id="reportBox"></div>
+    <h2 style="font-size:22px;margin:22px 0 10px">Past sessions</h2>
+    <div class="hist" id="histList"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="view" id="v-settings">
+    <h2 style="font-size:26px;margin:6px 0 14px">Settings</h2>
+    <div class="stack">
+      <label class="f">Extra filler words to catch (comma separated)<input type="text" id="customIn" placeholder="awesome, honestly"></label>
+      <label class="f">Cue sensitivity <input type="range" id="sensIn" min="0.6" max="1.6" step="0.1"><span class="tiny mute">Left: only flag clear problems. Right: flag smaller ones.</span></label>
+      <label class="toggle">Live transcript and word habits<input type="checkbox" id="trIn"></label>
+      <label class="toggle">Ignore higher voices (other people in the room)<input type="checkbox" id="ignIn"></label>
+      <div class="panel small" id="sirenInfo"></div>
+      <button class="btn ghost" id="clearHist">Delete all saved sessions</button>
+      <button class="btn light" id="closeSet">Done</button>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

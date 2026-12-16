@@ -1,0 +1,291 @@
+// Voice analysis engine: pitch (YIN), loudness, syllable rate, phrases, pauses, "um" sounds, sentence endings.
+const NOTES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+export const midiOf = f => 69 + 12 * Math.log2(f / 440);
+export const hzOf = m => 440 * 2 ** ((m - 69) / 12);
+export const noteName = m => { const r = Math.round(m); return NOTES[((r % 12) + 12) % 12] + (Math.floor(r / 12) - 1); };
+export const mean = a => { if (!a.length) return NaN; let s = 0; for (const x of a) s += x; return s / a.length; };
+export const sd = a => { if (a.length < 2) return 0; const m = mean(a); let v = 0; for (const x of a) v += (x - m) ** 2; return Math.sqrt(v / a.length); };
+export const pct = (a, p) => { if (!a.length) return NaN; const s = Float64Array.from(a).sort(); return s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))]; };
+
+export class Engine {
+  constructor() { this.opts = { ignoreOthers: false, sens: 1, ceiling: null }; this.running = false; this.reset(); }
+
+  reset() {
+    this.frames = []; this.syl = []; this.phrases = []; this.pauses = []; this.rateWins = [];
+    this.voiced = []; this.home = null; this.recentMed = null; this.gate = -50; this.dbHist = [];
+    this.inPhrase = false; this.phA = 0; this.lastSp = -1; this.lastSpI = 0; this.lastEnd = null;
+    this.n = 0; this.nextWin = 5; this.smooth = []; this.otherT = -9; this.hopS = 0.015;
+  }
+
+  async start() {
+    if (this.running) return;
+    const md = navigator.mediaDevices;
+    if (!md || !md.getUserMedia) throw new Error('This browser can’t use the microphone. Open the page in Safari or Chrome.');
+    this.stream = await md.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const AC = window.AudioContext || window.webkitAudioContext;
+    this.ctx = new AC();
+    try { await this.ctx.resume(); } catch (e) { /* ignore */ }
+    const sr = this.ctx.sampleRate;
+    this.k = Math.max(1, Math.round(sr / 8000));
+    this.sr2 = sr / this.k;
+    this.W = Math.round(0.032 * this.sr2);
+    this.hop = Math.round(0.015 * this.sr2);
+    this.hopS = this.hop / this.sr2;
+    this.tmin = Math.floor(this.sr2 / 420);
+    this.tmax = Math.ceil(this.sr2 / 65);
+    this.buf = new Float32Array(Math.round(this.sr2 * 10));
+    this.len = 0; this.pos = 0; this.acc = 0; this.accN = 0;
+    this.d = new Float32Array(this.tmax + 2);
+    const src = this.ctx.createMediaStreamSource(this.stream);
+    const mute = this.ctx.createGain(); mute.gain.value = 0; mute.connect(this.ctx.destination);
+    let node = null;
+    if (this.ctx.audioWorklet && window.AudioWorkletNode) {
+      try {
+        await this.ctx.audioWorklet.addModule(new URL('./worklet.js', import.meta.url));
+        node = new AudioWorkletNode(this.ctx, 'tap');
+        node.port.onmessage = e => this.push(e.data);
+      } catch (e) { node = null; }
+    }
+    if (!node) {
+      node = this.ctx.createScriptProcessor(2048, 1, 1);
+      node.onaudioprocess = e => this.push(e.inputBuffer.getChannelData(0));
+    }
+    src.connect(node); node.connect(mute);
+    this.src = src; this.node = node; this.running = true;
+  }
+
+  stop() {
+    if (!this.running) return;
+    this.closePhrase();
+    try { this.src.disconnect(); this.node.disconnect(); } catch (e) { /* ignore */ }
+    this.stream.getTracks().forEach(t => t.stop());
+    try { this.ctx.close(); } catch (e) { /* ignore */ }
+    this.running = false;
+  }
+
+  time() { return this.n * this.hopS; }
+
+  push(x) {
+    const k = this.k;
+    for (let i = 0; i < x.length; i++) {
+      this.acc += x[i];
+      if (++this.accN === k) {
+        if (this.len >= this.buf.length) {
+          this.buf.copyWithin(0, this.pos, this.len);
+          this.len -= this.pos; this.pos = 0;
+          if (this.len >= this.buf.length) this.len = 0;
+        }
+        this.buf[this.len++] = this.acc / k; this.acc = 0; this.accN = 0;
+      }
+    }
+    const need = this.W + this.tmax;
+    while (this.len - this.pos >= need) { this.frame(this.pos); this.pos += this.hop; }
+  }
+
+  yin(o) {
+    const b = this.buf, W = this.W, d = this.d, tmax = this.tmax;
+    for (let t = 1; t <= tmax; t++) {
+      let s = 0;
+      for (let j = 0; j < W; j++) { const v = b[o + j] - b[o + j + t]; s += v * v; }
+      d[t] = s;
+    }
+    let run = 0;
+    for (let t = 1; t <= tmax; t++) { run += d[t]; d[t] = run > 0 ? d[t] * t / run : 1; }
+    let tau = -1;
+    for (let t = this.tmin; t <= tmax; t++) {
+      if (d[t] < 0.15) { while (t + 1 <= tmax && d[t + 1] < d[t]) t++; tau = t; break; }
+    }
+    if (tau < 0) return 0;
+    let tt = tau;
+    if (tau > 1 && tau < tmax) {
+      const a = d[tau - 1], bb = d[tau], c = d[tau + 1], den = a - 2 * bb + c;
+      if (den) tt += (a - c) / (2 * den);
+    }
+    return this.sr2 / tt;
+  }
+
+  frame(o) {
+    const b = this.buf, W = this.W;
+    let e = 0;
+    for (let j = 0; j < W; j++) e += b[o + j] * b[o + j];
+    const db = 10 * Math.log10(e / W + 1e-12);
+    const t = this.n * this.hopS;
+    this.n++;
+    const H = this.dbHist;
+    H.push(db); if (H.length > 1333) H.shift();
+    if (this.n % 33 === 0 && H.length > 60) {
+      this.gate = Math.min(-22, Math.max(pct(H, 0.1) + 9, pct(H, 0.95) - 30, -75));
+    }
+    let m = NaN, sp = db >= this.gate;
+    if (sp) {
+      const f = this.yin(o);
+      if (f) {
+        m = midiOf(f);
+        if (this.recentMed != null && this.voiced.length >= 30 && Math.abs(m - this.recentMed) > 7) m = NaN;
+        if (!isNaN(m) && this.opts.ignoreOthers && this.home != null && this.voiced.length > 300) {
+          const ceil = this.opts.ceiling != null ? this.opts.ceiling + 1 : this.home + 10;
+          if (m > ceil) { m = NaN; this.otherT = t; }
+        }
+      }
+      if (this.opts.ignoreOthers && t - this.otherT < 0.3) { sp = false; m = NaN; }
+    }
+    if (!isNaN(m)) {
+      const V = this.voiced; V.push(m);
+      if (V.length % 20 === 0) this.recentMed = pct(V.slice(-80), 0.5);
+      if (V.length === 10) this.recentMed = pct(V, 0.5);
+      if (V.length % 100 === 0 || V.length === 40) this.home = pct(V.length > 4000 ? V.slice(-4000) : V, 0.5);
+    }
+    const sm = this.smooth; sm.push(db); if (sm.length > 3) sm.shift();
+    const s = (sm[0] + (sm[1] ?? sm[0]) + (sm[2] ?? sm[0])) / 3;
+    const F = this.frames;
+    F.push({ t, db, m, sp, s });
+    // syllable nuclei: local peaks of the smoothed loudness
+    const L = F.length, c = L - 5;
+    if (c >= 10) {
+      const fc = F[c];
+      if (fc.sp) {
+        let mx = -Infinity;
+        for (let j = c - 4; j <= c + 4; j++) if (F[j].s > mx) mx = F[j].s;
+        if (fc.s === mx) {
+          let mn = Infinity;
+          for (let j = c - 10; j < L; j++) if (F[j].s < mn) mn = F[j].s;
+          const last = this.syl[this.syl.length - 1];
+          if (mx - mn >= 3 && (!last || fc.t - last.t >= 0.09)) this.syl.push({ t: fc.t, db: fc.s });
+        }
+      }
+    }
+    if (sp) {
+      if (!this.inPhrase) {
+        this.inPhrase = true; this.phA = F.length - 1;
+        if (this.lastEnd != null) {
+          const gap = t - this.lastEnd;
+          if (gap >= 0.5) this.pauses.push({ t: this.lastEnd, dur: gap, filled: false });
+        }
+      }
+      this.lastSp = t; this.lastSpI = F.length - 1;
+    } else if (this.inPhrase && t - this.lastSp >= 0.25) {
+      this.closePhrase();
+    }
+    if (t >= this.nextWin) { this.makeWin(this.nextWin - 5, this.nextWin); this.nextWin += 5; }
+  }
+
+  countSyl(t0, t1) {
+    let n = 0;
+    for (let i = this.syl.length - 1; i >= 0; i--) { const x = this.syl[i]; if (x.t < t0) break; if (x.t <= t1) n++; }
+    return n;
+  }
+
+  closePhrase() {
+    if (!this.inPhrase) return;
+    this.inPhrase = false;
+    const F = this.frames, a = this.phA, b = this.lastSpI;
+    const t0 = F[a].t, t1 = F[b].t + this.hopS;
+    this.lastEnd = t1;
+    const ms = [], dbs = [];
+    for (let i = a; i <= b; i++) { if (F[i].sp) dbs.push(F[i].db); if (!isNaN(F[i].m)) ms.push(F[i].m); }
+    const dur = t1 - t0, vf = ms.length / Math.max(1, b - a + 1), sy = this.countSyl(t0, t1);
+    const ph = { t0, t1, dur, sy, mSD: sd(ms), dbSD: sd(dbs), mean: mean(dbs), lo: pct(ms, 0.05), hi: pct(ms, 0.95), nv: ms.length };
+    ph.um = dur >= 0.2 && dur <= 1.3 && vf >= 0.6 && ph.mSD < 0.8 && sy <= 1 && ph.dbSD < 4;
+    if (!ph.um && dur >= 0.8 && ms.length >= 15) {
+      const q = ms.length;
+      const last = pct(ms.slice(Math.floor(q * 0.75)), 0.5);
+      const mid = pct(ms.slice(Math.floor(q * 0.25), Math.floor(q * 0.75)), 0.5);
+      const dd = last - mid;
+      ph.end = dd < -0.7 ? 'fall' : dd > 1 ? 'rise' : 'level';
+      const lastDb = [];
+      for (let i = b; i >= a && F[i].t > t1 - 0.35; i--) if (F[i].sp) lastDb.push(F[i].db);
+      if (lastDb.length > 3) { ph.drop = ph.mean - mean(lastDb); ph.fade = ph.drop > 6; }
+    }
+    if (ph.um) {
+      const p = this.pauses[this.pauses.length - 1];
+      if (p && Math.abs(p.t + p.dur - t0) < 0.05) p.filled = true;
+      else this.pauses.push({ t: t0, dur, filled: true });
+    }
+    this.phrases.push(ph);
+  }
+
+  inUm(t) {
+    for (let i = this.phrases.length - 1; i >= 0; i--) {
+      const p = this.phrases[i];
+      if (p.t1 < t - 2) break;
+      if (p.um && t >= p.t0 && t <= p.t1) return true;
+    }
+    return false;
+  }
+
+  speechBetween(t0, t1) {
+    let n = 0;
+    for (let i = this.frames.length - 1; i >= 0; i--) { const f = this.frames[i]; if (f.t < t0) break; if (f.t < t1 && f.sp) n++; }
+    return n * this.hopS;
+  }
+
+  makeWin(w0, w1) {
+    const speech = this.speechBetween(w0, w1);
+    let sy = 0;
+    for (let i = this.syl.length - 1; i >= 0; i--) { const x = this.syl[i]; if (x.t < w0) break; if (x.t < w1 && !this.inUm(x.t)) sy++; }
+    this.rateWins.push({ t: w0, rate: speech >= 1.5 ? sy / speech : null, speech });
+  }
+
+  // ---- live metrics ----
+  melody(win = 10) {
+    const t = this.time(), ms = [];
+    for (let i = this.frames.length - 1; i >= 0; i--) { const f = this.frames[i]; if (f.t < t - win) break; if (!isNaN(f.m)) ms.push(f.m); }
+    return { sd: sd(ms), n: ms.length, voicedS: ms.length * this.hopS, lo: pct(ms, 0.05), hi: pct(ms, 0.95) };
+  }
+
+  rateState() {
+    const W = this.rateWins, thr = 0.09 * this.opts.sens;
+    const valid = W.filter(w => w.rate != null);
+    const last = valid.length ? valid[valid.length - 1].rate : null;
+    const typical = valid.length >= 3 ? pct(valid.map(w => w.rate), 0.5) : null;
+    let stuckWins = 0;
+    for (let end = W.length; end >= 6; end--) {
+      const seg = W.slice(end - 6, end);
+      if (seg.some(w => w.rate == null)) break;
+      const r = seg.map(w => w.rate);
+      if (sd(r) / mean(r) < thr) stuckWins = W.length - end + 6; else break;
+    }
+    return { last, typical, stuck: stuckWins > 0, secs: stuckWins * 5, recent: W.slice(-12).map(w => w.rate) };
+  }
+
+  volume(win = 30) {
+    const t = this.time(), d = [];
+    for (let i = this.frames.length - 1; i >= 0; i--) { const f = this.frames[i]; if (f.t < t - win) break; if (f.sp) d.push(f.db); }
+    return { sd: sd(d), mean: mean(d), n: d.length };
+  }
+
+  fading(n = 5) {
+    const ps = this.phrases.filter(p => p.drop != null).slice(-n);
+    return { n: ps.length, frac: ps.length ? ps.filter(p => p.fade).length / ps.length : 0 };
+  }
+
+  endings(n = 4) { return this.phrases.filter(p => p.end).slice(-n).map(p => p.end); }
+
+  lastPhrase() {
+    for (let i = this.phrases.length - 1; i >= 0; i--) { const p = this.phrases[i]; if (!p.um && p.dur >= 0.6 && p.nv >= 10) return p; }
+    return null;
+  }
+
+  // ---- window statistics (drills, reports) ----
+  statsBetween(t0, t1) {
+    const ms = [], dbs = [];
+    for (const f of this.frames) { if (f.t < t0) continue; if (f.t > t1) break; if (f.sp) dbs.push(f.db); if (!isNaN(f.m)) ms.push(f.m); }
+    const speech = dbs.length * this.hopS;
+    const syl = this.syl.filter(x => x.t >= t0 && x.t <= t1 && !this.inUm(x.t));
+    const ph = this.phrases.filter(p => p.t0 >= t0 - 0.05 && p.t1 <= t1 + 0.5);
+    const words = ph.filter(p => !p.um);
+    const ends = words.filter(p => p.end).map(p => p.end);
+    const fades = words.filter(p => p.drop != null);
+    const sdb = syl.map(x => x.db);
+    return {
+      dur: t1 - t0, speech, voicedS: ms.length * this.hopS,
+      sd: sd(ms), lo: pct(ms, 0.05), hi: pct(ms, 0.95), med: pct(ms, 0.5), lo3: pct(ms, 0.03), hi3: pct(ms, 0.97),
+      rate: speech >= 0.8 ? syl.length / speech : null, syl: syl.length,
+      dbSD: sd(dbs), punch: sdb.length >= 3 ? Math.max(...sdb) - pct(sdb, 0.5) : null,
+      ums: ph.filter(p => p.um).length,
+      pauses: this.pauses.filter(p => p.t >= t0 && p.t <= t1),
+      ends, landed: ends.length ? ends.filter(e => e === 'fall').length / ends.length : null,
+      fadeFrac: fades.length ? fades.filter(p => p.fade).length / fades.length : null
+    };
+  }
+}
