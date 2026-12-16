@@ -11,7 +11,7 @@ export const spread = a => a.length < 10 ? 0 : (pct(a, 0.84) - pct(a, 0.16)) / 2
 export const pct = (a, p) => { if (!a.length) return NaN; const s = Float64Array.from(a).sort(); return s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))]; };
 
 export class Engine {
-  constructor() { this.opts = { ignoreOthers: false, sens: 1, ceiling: null }; this.fmax = 600; this.fmin = 55; this.yinThr = 0.2; this.yinMax = 0.35; this.minAgree = 3; this.wide = false; this.octGuard = 10; this.humMin = 33; this.running = false; this.reset(); }
+  constructor() { this.opts = { ignoreOthers: false, sens: 1, ceiling: null }; this.fmax = 600; this.fmin = 55; this.yinThr = 0.1; this.yinMax = 0.35; this.minAgree = 3; this.wide = false; this.octGuard = 14; this.homeUp = 19; this.humMin = 33; this.running = false; this.reset(); }
 
   reset() {
     this.frames = []; this.syl = []; this.hums = []; this.run = []; this.runGap = 0; this.phrases = []; this.pauses = []; this.rateWins = [];
@@ -202,7 +202,7 @@ export class Engine {
     if (isNaN(f.mr)) return false;
     // Speech stays within about an octave of your home pitch; anything far outside is almost always
     // an octave error or a hiss mistaken for pitch. The siren drill turns this off (wide = true).
-    if (!this.wide && this.home != null && this.voiced.length >= 200 && (f.mr > this.home + 15 || f.mr < this.home - 13)) return false;
+    if (!this.wide && this.home != null && this.voiced.length >= 200 && (f.mr > this.home + this.homeUp || f.mr < this.home - 13)) return false;
     const w = [];
     for (let j = Math.max(0, i - 4); j <= Math.min(F.length - 1, i + 4); j++) if (!isNaN(F[j].mr)) w.push(F[j].mr);
     if (w.length < this.minAgree) return false;

@@ -130,6 +130,18 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 .err{background:#3a1f17;color:var(--accSoft);border-radius:12px;padding:12px 14px;font-size:14px;margin-top:10px}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-weight:600;font-size:14px;opacity:0;transition:opacity .3s;pointer-events:none}
 .toast.on{opacity:1}
+
+/* full-screen pitch view */
+#pv{position:fixed;inset:0;z-index:50;background:#061414;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#pv .bar{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px 16px 4px}
+#pvNote{font-family:Archivo,Inter,sans-serif;font-stretch:112%;font-weight:800;font-size:clamp(56px,16vw,96px);line-height:.95;color:#ff6a45;min-width:3ch}
+#pvHz{color:#9db8b1;font-size:14px;margin-top:4px}
+.pvbtns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.pvbtns button{background:#143434;border:0;color:#eef4f1;border-radius:999px;min-height:44px;padding:0 14px;font-weight:600;font-size:14px}
+.pvbtns button.x{background:#eef4f1;color:#061414;min-width:44px;font-size:20px;padding:0}
+#pvCv{flex:1;width:100%;min-height:0;display:block}
+#pv .foot{display:flex;justify-content:space-between;gap:10px;padding:6px 16px 12px;color:#c4d8d3;font-size:14px}
+#pv .foot b{color:#ffb39f}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -153,6 +165,7 @@ input[type=range]{width:100%;accent-color:var(--acc)}
       <h1>Practice out loud</h1>
       <p>Talk for a few minutes about anything. You’ll see your five vocal foundations live: rate, volume, melody, pause and tonality, plus hedges like “I think” and “just”.</p>
       <button class="btn" id="startP">Start practice</button>
+      <button class="btn ghost" id="openPV" style="margin-top:10px">Open live Pitch view (full screen)</button>
       <p class="small mute" style="margin-top:12px">Your audio never leaves this phone. Live transcripts drop “um” and “uh”, so count those with Sessions → Analyze a recording.</p>
       <div id="p-err"></div>
     </div>
@@ -172,6 +185,7 @@ input[type=range]{width:100%;accent-color:var(--acc)}
         <div class="stats3"><div><div class="num" id="rUsed" style="color:var(--accSoft)">–</div><div class="tiny">of your range used</div></div><div><div class="num" id="rLast">–</div><div class="tiny">last 10 s</div></div><div><div class="num" id="rHigh">–</div><div class="tiny">highest today</div></div></div>
         <div class="card-light stack"><div class="small" id="feltMsg"><b>Felt check.</b> Right after a line you think was expressive, tap the button to see what it really measured.</div><button class="btn" id="feltBtn">That felt big. Check it</button></div>
         <p class="tiny mute" id="rangeNote" style="margin:0"></p>
+        <button class="btn ghost" id="openPV2">Full-screen Pitch view</button>
       </div>
       <div class="panel">
         <div class="tiny mute" style="display:flex;justify-content:space-between"><span>Words that sound unsure (not um/uh)</span><span id="trState"></span></div>
@@ -242,6 +256,15 @@ input[type=range]{width:100%;accent-color:var(--acc)}
       <button class="btn light" id="closeSet">Done</button>
     </div>
   </section>
+</div>
+<div id="pv" hidden>
+  <div class="bar">
+    <div><div id="pvNote" aria-live="off">–</div><div id="pvHz">Start talking or singing</div></div>
+    <div class="pvbtns"><button id="pvWin">10 s</button><button id="pvZoom">Full range</button><button class="x" id="pvClose" aria-label="Close pitch view">×</button></div>
+  </div>
+  <canvas id="pvCv" aria-label="Live pitch line on a note ladder"></canvas>
+  <div class="foot"><span>Last 10 s: <b id="pvSwing">–</b></span><span id="pvHome"></span></div>
+  <div id="pvErr" style="padding:0 16px 12px"></div>
 </div>
 <div class="toast" id="toast" role="status"></div>
 <script type="module" src="js/app.js"></script>

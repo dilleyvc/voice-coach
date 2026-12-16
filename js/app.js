@@ -289,6 +289,106 @@ function feltCheck() {
   $('feltMsg').innerHTML = msg;
 }
 
+// ---------- full-screen pitch view ----------
+const PV = { on: false, win: 10, zoom: 'full', raf: 0, ownEngine: false };
+const WINS = [5, 10, 20];
+function pvRange() {
+  const home = E.home ?? (S.siren ? (S.siren.lo + S.siren.hi) / 2 - 6 : 47);
+  if (PV.zoom === 'speak') return { lo: Math.round(home) - 9, hi: Math.round(home) + 12 };
+  let lo = home - 12, hi = home + 19;
+  if (S.siren) { lo = Math.min(lo, S.siren.lo); hi = Math.max(hi, S.siren.hi); }
+  return { lo: Math.floor(lo) - 2, hi: Math.ceil(hi) + 2 };
+}
+function pvDraw() {
+  if (!PV.on) return;
+  PV.raf = requestAnimationFrame(pvDraw);
+  const p = prep($('pvCv')); if (!p) return;
+  const { x, w, h } = p, R = pvRange(), now = E.time();
+  const L = 46, right = w - 8, nowX = L + (right - L) * 0.86;
+  const Y = m => 6 + (R.hi + 0.5 - m) / (R.hi - R.lo + 1) * (h - 12);
+  const step = (h - 12) / (R.hi - R.lo + 1);
+  const home = E.home != null ? Math.round(E.home) : null;
+  // piano lanes
+  for (let m = R.lo; m <= R.hi; m++) {
+    const pc = ((m % 12) + 12) % 12, black = [1, 3, 6, 8, 10].includes(pc);
+    x.fillStyle = black ? 'rgba(0,0,0,.28)' : 'rgba(255,255,255,.025)';
+    x.fillRect(L, Y(m) - step / 2, right - L, step);
+    if (pc === 0) { x.strokeStyle = 'rgba(238,244,241,.22)'; x.beginPath(); x.moveTo(L, Y(m) + step / 2); x.lineTo(right, Y(m) + step / 2); x.stroke(); }
+    const label = pc === 0 || m === home || (step >= 15 && !black);
+    if (label) { x.fillStyle = m === home ? '#8ee8df' : pc === 0 ? '#eef4f1' : '#6f8a84'; x.font = `${pc === 0 || m === home ? 700 : 400} ${Math.min(13, Math.max(10, step * 0.8))}px Inter, sans-serif`; x.textBaseline = 'middle'; x.fillText(noteName(m), 4, Y(m)); }
+  }
+  if (home != null) {
+    x.strokeStyle = 'rgba(79,209,197,.55)'; x.setLineDash([6, 6]); x.beginPath(); x.moveTo(L, Y(home)); x.lineTo(right, Y(home)); x.stroke(); x.setLineDash([]);
+  }
+  if (S.siren && PV.zoom === 'full') {
+    x.strokeStyle = 'rgba(142,232,223,.35)';
+    [S.siren.lo, S.siren.hi].forEach(m => { x.beginPath(); x.moveTo(L, Y(m)); x.lineTo(right, Y(m)); x.stroke(); });
+  }
+  // now line
+  x.strokeStyle = 'rgba(238,244,241,.18)'; x.beginPath(); x.moveTo(nowX, 0); x.lineTo(nowX, h); x.stroke();
+  // trace: confirmed pitch, plus the newest unconfirmed frames so the line keeps up with you
+  const F = E.frames, from = now - PV.win;
+  let i = Math.max(0, F.length - 1); while (i > 0 && F[i].t > from) i--;
+  const pts = []; let lastOk = null;
+  for (let j = i; j < F.length; j++) {
+    const f = F[j], recent = F.length - 1 - j < 5;
+    let m = f.m;
+    if (isNaN(m) && recent && !isNaN(f.mr) && (lastOk == null || Math.abs(f.mr - lastOk) < 2.5)) m = f.mr;
+    if (!isNaN(f.m)) lastOk = f.m;
+    pts.push({ px: nowX - (now - f.t) / PV.win * (nowX - L), m });
+  }
+  x.lineJoin = 'round'; x.lineCap = 'round';
+  for (const [lw, col] of [[9, 'rgba(255,106,69,.18)'], [3.5, '#ff6a45']]) {
+    x.lineWidth = lw; x.strokeStyle = col; x.beginPath();
+    let pen = false, gap = 0, last = null;
+    for (const q of pts) {
+      if (isNaN(q.m)) { if (++gap > 3) pen = false; continue; }
+      gap = 0; const py = Y(Math.max(R.lo - 1, Math.min(R.hi + 1, q.m)));
+      if (!pen || (last != null && Math.abs(q.m - last) > 3)) { x.moveTo(q.px, py); pen = true; } else x.lineTo(q.px, py);
+      last = q.m;
+    }
+    x.stroke();
+  }
+  x.lineWidth = 1;
+  // live dot + readout
+  let live = null;
+  for (let j = pts.length - 1; j >= Math.max(0, pts.length - 8); j--) if (!isNaN(pts[j].m)) { live = pts[j].m; break; }
+  if (live != null) {
+    x.fillStyle = '#ff6a45'; x.beginPath(); x.arc(nowX, Y(live), 8, 0, Math.PI * 2); x.fill();
+    x.strokeStyle = 'rgba(255,106,69,.45)'; x.lineWidth = 3; x.beginPath(); x.arc(nowX, Y(live), 15, 0, Math.PI * 2); x.stroke(); x.lineWidth = 1;
+    $('pvNote').textContent = noteName(live);
+    const hz = 440 * 2 ** ((live - 69) / 12), off = home != null ? Math.round(live - (E.home)) : null;
+    $('pvHz').textContent = `${Math.round(hz)} Hz` + (off != null ? ` · ${off > 0 ? '+' : ''}${off} from home` : '');
+  } else { $('pvNote').textContent = '–'; }
+  if (!(PV.n = (PV.n || 0) + 1) || PV.n % 15 === 0) {
+    const ms = []; for (let j = F.length - 1; j >= 0 && F[j].t > now - 10; j--) if (!isNaN(F[j].m)) ms.push(F[j].m);
+    $('pvSwing').textContent = ms.length > 30 ? `${(pct(ms, 0.95) - pct(ms, 0.05)).toFixed(0)} semitones (${noteName(pct(ms, 0.05))}–${noteName(pct(ms, 0.95))})` : '–';
+    $('pvHome').textContent = home != null ? `Home ${noteName(home)} (dashed)` : 'Finding your home pitch…';
+  }
+}
+async function openPV() {
+  $('pvErr').innerHTML = '';
+  $('pv').hidden = false; document.body.style.overflow = 'hidden';
+  PV.ownEngine = !E.running;
+  if (PV.ownEngine) {
+    try { await startEngine(); mode = 'pitch'; }
+    catch (err) { $('pvErr').innerHTML = `<div class="err">${esc(micError(err))}</div>`; return; }
+  }
+
+  PV.on = true; cancelAnimationFrame(PV.raf); pvDraw();
+}
+function closePV() {
+  PV.on = false; cancelAnimationFrame(PV.raf);
+  E.setFmax(600);
+  if (PV.ownEngine && mode === 'pitch') stopEngine();
+  $('pv').hidden = true; document.body.style.overflow = '';
+}
+$('openPV').onclick = openPV;
+$('openPV2').onclick = openPV;
+$('pvClose').onclick = closePV;
+$('pvWin').onclick = () => { PV.win = WINS[(WINS.indexOf(PV.win) + 1) % WINS.length]; $('pvWin').textContent = PV.win + ' s'; };
+$('pvZoom').onclick = () => { PV.zoom = PV.zoom === 'full' ? 'speak' : 'full'; $('pvZoom').textContent = PV.zoom === 'full' ? 'Full range' : 'Speaking range'; };
+
 // ---------- report ----------
 function buildReport(m, E = engine0(), segList = segs, label = '') {
   const dur = E.time(), speech = E.speechBetween(0, dur + 1), thr = 0.09 * S.sens;
